@@ -3,24 +3,31 @@
 # requires-python = ">=3.8"
 # dependencies = []
 # ///
-"""Start and stop the MuxServe server for one paper Figure 5 point, for xbench to measure.
+"""Start and stop the MuxServe server for one load point, for xbench to measure.
 
-xbench starts and stops it for the hosted cases in benches.toml (this folder). From the CrossPool
-checkout, on four free GPUs:
+Which models are served is a deployment: one yaml in deployments/ (this folder), named after its
+models, e.g. deployments/llama-7b-13b-30b.yaml (the paper Figure 5 models, the default) or
+deployments/llama2-7b-13b.yaml. A case picks it in its launch_settings, as a CrossPool case picks
+its deployment file: launch_settings = { deployment = "llama2-7b-13b", alpha = 0.7, rate_scale = 1.0 }.
+Without `deployment` the default is used, so the 20 Figure 5 cases in benches.toml are unchanged.
+
+xbench starts and stops it for the hosted cases in benches.toml and models.toml (this folder).
+From the CrossPool checkout, on free GPUs:
     CUDA_VISIBLE_DEVICES=0,1,2,3 uv run xbench run --catalog <this folder>/benches.toml --case 596bb910
-xbench runs `server.py requirements` (4 GPUs, the three models on one HTTP listener), then
-`server.py start --model MODEL@URL ... --settings FILE` on the GPUs it leased (CUDA_VISIBLE_DEVICES)
-and, after measuring, SIGTERM to the process group. By hand, to look at a point without xbench:
+xbench runs `server.py requirements --settings FILE` (the deployment's GPUs, its models on one HTTP
+listener), then `server.py start --model MODEL@URL ... --settings FILE` on the GPUs it leased
+(CUDA_VISIBLE_DEVICES) and, after measuring, SIGTERM to the process group. By hand, without xbench:
     uv run benchmark/xbench/server.py start --alpha 0.7 --rate-scale 2.0 --gpus 0,1,2,3
+    uv run benchmark/xbench/server.py start --deployment llama2-7b-13b --alpha 0.7 --rate-scale 1.0 --gpus 0,1,2,3
     uv run benchmark/xbench/server.py stop     # also reclaims what an interrupted xbench run left
-    uv run benchmark/xbench/server.py points   # the 20 points and their xbench cases
+    uv run benchmark/xbench/server.py points   # the 20 Figure 5 points and the deployments
     uv run benchmark/xbench/server.py build    # compile the extensions once
 
 Standard library only; the server runs in the Python environment named in benchmark/xbench/.env
 (copy .env.example). `start` does the manual launch's steps:
   1. GPUs -> UUIDs: under a private MPS, CUDA_VISIBLE_DEVICES must hold UUIDs;
   2. a private MPS daemon in /tmp/mxo-$USER-mps;
-  3. python -m muxserve.launch fig5-a0.7-s1.0.yaml ... --alpha A --rate-scale S --http-port P
+  3. python -m muxserve.launch deployments/<deployment>.yaml ... --alpha A --rate-scale S --http-port P
      (P is the port xbench picked, or 18080 by hand).
 The server writes log/xbench/<point>-<time>/server.log (per-rank logs in proc/). This launcher
 shows that log, says when the HTTP entry is open, and when stopped (xbench's SIGTERM, Ctrl-C, or
@@ -46,7 +53,10 @@ from urllib.parse import urlsplit
 # --- What differs between the original's copy of this file and the baseline's ---------------
 VERSION = "baseline"
 SCRIPT = "benchmark/xbench/server.py"
-YAML = "benchmark/xbench/fig5-a0.7-s1.0.yaml"
+# deployments/<name>.yaml: the models, GPUs and MuxServe settings of one deployment.
+DEPLOYMENTS = "benchmark/xbench/deployments"
+# The paper Figure 5 deployment (the original's yaml, unchanged): cases without `deployment`.
+DEFAULT_DEPLOYMENT = "llama-7b-13b-30b"
 ENV_HELP = "the SGLang environment (Python 3.12, SGLang fork xuyue-git/sglang-engine muxserve-v0.5.20)"
 # Extensions built by tools/build_sglang_ext.py (`build`); start checks they exist.
 EXTENSIONS = ("memory_manager", "batch_scheduler")
@@ -68,14 +78,13 @@ USER = getpass.getuser()
 MPS_DIR = f"/tmp/mxo-{USER}-mps"
 STATE = Path(MPS_DIR) / "server.json"
 READY = b"MuxScheduler HTTP entry on"
-GPUS = 4  # the yaml: num_gpus 4, tensor parallel 4
 MANUAL_HTTP_PORT = 18080
 # torch master, MuxScheduler, FlexStore (the HTTP port is xbench's, or MANUAL_HTTP_PORT).
 INTERNAL_PORTS = (39335, 29702, 33651)
 SERVER_PROCS = re.compile(r"muxserve\.launch|muxserve\.entrypoint|muxserve_server\.py|torch\.distributed\.launch")
 
-# Paper Figure 5 grid: (alpha, rate scale, xbench case prefix, requests). Same as benches.toml;
-# the request counts are xbench's Poisson draws for the cases' seed 0.
+# Paper Figure 5 grid on the default deployment: (alpha, rate scale, xbench case prefix, requests).
+# Same as benches.toml; the request counts are xbench's Poisson draws for the cases' seed 0.
 POINTS = (
     (0.7, 1.0, "596bb910", 234), (0.7, 1.5, "c02fa7c4", 372), (0.7, 2.0, "2868bf58", 497), (0.7, 2.5, "e8508945", 624),
     (0.9, 1.0, "d9dc6559", 216), (0.9, 1.5, "97cb9b08", 344), (0.9, 2.0, "3c0ec869", 453), (0.9, 2.5, "265f3d0f", 564),
@@ -154,14 +163,39 @@ def clean_env(python_env: str) -> dict:
     return env
 
 
-def served_models() -> tuple:
+def deployment_yaml(name: str) -> str:
+    """deployments/<name>.yaml, relative to the repository (the path muxserve.launch is given)."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
+        die(f"deployment {name!r}: give a file name in {DEPLOYMENTS}/, without .yaml")
+    yaml = f"{DEPLOYMENTS}/{name}.yaml"
+    if not Path(REPO, yaml).is_file():
+        known = sorted(path.stem for path in Path(REPO, DEPLOYMENTS).glob("*.yaml"))
+        die(f"there is no {yaml}; the deployments are: {', '.join(known) or '(none)'}")
+    return yaml
+
+
+def served_models(yaml: str) -> tuple:
     """The yaml's checkpoints as xbench names them, <organisation>/<model>: the last two parts of
     each model path (muxserve/muxsched/http_scheduler.py names them the same way)."""
-    paths = re.findall(r"^\s*model:\s*(\S+)\s*$", Path(REPO, YAML).read_text(), re.M)
+    paths = re.findall(r"^\s*model:\s*(\S+)\s*$", Path(REPO, yaml).read_text(), re.M)
     return tuple("/".join(PurePosixPath(path).parts[-2:]) for path in paths)
 
 
-def find_point(alpha: float, scale: float) -> tuple:
+def gpus_needed(yaml: str) -> int:
+    """The yaml's num_gpus: the GPUs the server is started on."""
+    found = re.findall(r"^num_gpus:\s*(\d+)\s*$", Path(REPO, yaml).read_text(), re.M)
+    if len(found) != 1:
+        die(f"{yaml}: expected one top-level num_gpus")
+    return int(found[0])
+
+
+def find_point(deployment: str, alpha: float, scale: float) -> tuple:
+    """(alpha, rate scale, xbench case prefix, requests). On the default deployment the point must be
+    one of the 20 Figure 5 points; on another one any positive alpha and rate scale (no case known)."""
+    if deployment != DEFAULT_DEPLOYMENT:
+        if alpha <= 0 or scale <= 0:
+            die(f"alpha {alpha:g} and rate scale {scale:g} must be positive")
+        return (alpha, scale, None, None)
     for point in POINTS:
         if abs(point[0] - alpha) < 1e-9 and abs(point[1] - scale) < 1e-9:
             return point
@@ -170,31 +204,42 @@ def find_point(alpha: float, scale: float) -> tuple:
 
 
 def settings_point(path: str) -> tuple:
-    """The point in xbench's --settings file: the case's launch_settings {alpha, rate_scale}."""
+    """(deployment, point) from xbench's --settings file: the case's launch_settings
+    {deployment (optional, default DEFAULT_DEPLOYMENT), alpha, rate_scale}."""
     try:
         values = json.loads(Path(path).read_text())
-        extra = sorted(set(values) - {"alpha", "rate_scale"})
+        extra = sorted(set(values) - {"deployment", "alpha", "rate_scale"})
         alpha, scale = float(values["alpha"]), float(values["rate_scale"])
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        die(f"--settings {path}: launch_settings must be {{alpha, rate_scale}} ({error!r})")
+        deployment = values.get("deployment", DEFAULT_DEPLOYMENT)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        die(f"--settings {path}: launch_settings must be {{deployment (optional), alpha, rate_scale}} "
+            f"({error!r})")
     if extra:
-        die(f"--settings {path}: unknown launch_settings {extra}; only alpha and rate_scale")
-    return find_point(alpha, scale)
+        die(f"--settings {path}: unknown launch_settings {extra}; only deployment, alpha and rate_scale")
+    return deployment, find_point(deployment, alpha, scale)
 
 
-def hosted_port(bindings: list) -> int:
-    """xbench's --model MODEL@URL, one per served model: all three on one 127.0.0.1 listener."""
+def log_name(deployment: str, point: tuple) -> str:
+    """log/xbench/<this>-<time>: a<alpha>-s<scale> on the default deployment (as before), else
+    <deployment>-a<alpha>-s<scale>."""
+    if deployment == DEFAULT_DEPLOYMENT:
+        return f"a{point[0]:.1f}-s{point[1]:.1f}"
+    return f"{deployment}-a{point[0]}-s{point[1]}"
+
+
+def hosted_port(bindings: list, yaml: str) -> int:
+    """xbench's --model MODEL@URL, one per served model: all of them on one 127.0.0.1 listener."""
     urls = {}
     for binding in bindings:
         model, sep, url = binding.partition("@")
         if not sep or not model:
             die(f"--model {binding}: expected MODEL@URL")
         urls[model] = url
-    models = served_models()
+    models = served_models(yaml)
     if sorted(urls) != sorted(models):
-        die(f"xbench asked for {sorted(urls)}; {YAML} serves {list(models)}")
+        die(f"xbench asked for {sorted(urls)}; {yaml} serves {list(models)}")
     if len(set(urls.values())) != 1:
-        die(f"the three models share one HTTP listener; xbench gave {sorted(set(urls.values()))}")
+        die(f"the models share one HTTP listener; xbench gave {sorted(set(urls.values()))}")
     url = next(iter(urls.values()))
     address = urlsplit(url)
     if address.scheme != "http" or address.hostname != "127.0.0.1" or not address.port \
@@ -363,10 +408,17 @@ def versions_text() -> str:
             f"modified tracked files:\n{git('status', '--short', '--untracked-files=no') or '(none)'}\n")
 
 
-def ready_banner(point: tuple, gpus: list, port: int) -> None:
+def point_text(deployment: str, point: tuple) -> str:
+    """'alpha 0.7, rate scale 1.0' on the default deployment (as before), else with the deployment."""
+    if deployment == DEFAULT_DEPLOYMENT:
+        return f"alpha {point[0]:.1f}, rate scale {point[1]:.1f}"
+    return f"deployment {deployment}, alpha {point[0]}, rate scale {point[1]}"
+
+
+def ready_banner(what: str, gpus: list, port: int, models: tuple) -> None:
     line = "=" * 78
-    print(f"\n{line}\nServer ready: {VERSION}, alpha {point[0]:.1f}, rate scale {point[1]:.1f}, "
-          f"GPUs {','.join(gpus)}\n"
+    print(f"\n{line}\nServer ready: {VERSION}, {what}, "
+          f"GPUs {','.join(gpus)}\nModels: {', '.join(models)}\n"
           f"HTTP entry http://127.0.0.1:{port}: GET /v1/models, POST /v1/completions (OpenAI).\n"
           f"The benches.toml cases start their own server (xbench hosted mode): stop this one\n"
           f"before running them. The scheduler exits by itself after 240 s without requests.\n"
@@ -387,34 +439,42 @@ def cmd_requirements(args: argparse.Namespace) -> int:
     """xbench's first call: the GPUs and HTTP listeners the server needs, as JSON on stdout."""
     global MESSAGES
     MESSAGES = sys.stderr
-    if args.settings:
-        settings_point(args.settings)
-    print(json.dumps({"device_count": GPUS, "listeners": [list(served_models())]}), flush=True)
+    deployment = settings_point(args.settings)[0] if args.settings else DEFAULT_DEPLOYMENT
+    yaml = deployment_yaml(deployment)
+    print(json.dumps({"device_count": gpus_needed(yaml), "listeners": [list(served_models(yaml))]}),
+          flush=True)
     return 0
 
 
 def cmd_start(args: argparse.Namespace) -> int:
     hosted = args.model is not None
     if hosted:
-        if args.alpha is not None or args.rate_scale is not None or args.gpus is not None:
-            die("--model and --settings come from xbench; --alpha, --rate-scale and --gpus are for "
-                "starting by hand")
+        if args.alpha is not None or args.rate_scale is not None or args.gpus is not None \
+                or args.deployment is not None:
+            die("--model and --settings come from xbench; --deployment, --alpha, --rate-scale and --gpus "
+                "are for starting by hand")
         if not args.settings:
-            die("--settings is missing: the case's launch_settings {alpha, rate_scale}")
-        port = hosted_port(args.model)
-        point = settings_point(args.settings)
+            die("--settings is missing: the case's launch_settings {deployment, alpha, rate_scale}")
+        deployment, point = settings_point(args.settings)
+        yaml = deployment_yaml(deployment)
+        need = gpus_needed(yaml)
+        port = hosted_port(args.model, yaml)
         gpus = [g.strip() for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g.strip()]
-        if len(gpus) != GPUS:
+        if len(gpus) != need:
             die(f"xbench leased {len(gpus)} GPUs (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '')}); "
-                f"the yaml needs {GPUS}")
+                f"{yaml} needs {need}")
     else:
         if args.alpha is None or args.rate_scale is None or args.gpus is None:
-            die("by hand, start needs --alpha, --rate-scale and --gpus")
+            die("by hand, start needs --alpha, --rate-scale and --gpus (and --deployment for other models)")
+        deployment = args.deployment or DEFAULT_DEPLOYMENT
+        yaml = deployment_yaml(deployment)
+        need = gpus_needed(yaml)
         port = MANUAL_HTTP_PORT
-        point = find_point(args.alpha, args.rate_scale)
+        point = find_point(deployment, args.alpha, args.rate_scale)
         gpus = [g.strip() for g in args.gpus.split(",") if g.strip()]
-        if len(gpus) != GPUS or not all(g.isdigit() for g in gpus):
-            die(f"--gpus needs four GPU indices, e.g. 0,1,2,3 (the yaml uses tensor parallel 4); got {args.gpus}")
+        if len(gpus) != need or not all(g.isdigit() for g in gpus):
+            die(f"--gpus needs {need} GPU indices, e.g. 0,1,2,3 ({yaml}: num_gpus {need}); got {args.gpus}")
+    models = served_models(yaml)
     settings = read_settings(args)
     python_env, cuda = settings["MUXSERVE_ENV"], settings["CUDA_HOME"]
     state = read_state()
@@ -432,7 +492,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         for index, uuid, used in rows:
             note = "" if not used.isdigit() or int(used) <= 100 else "  <- already in use; coordinate first"
             say(f"GPU {index} {uuid} {used} MiB used{note}")
-        if len(uuids) != GPUS:
+        if len(uuids) != need:
             die(f"nvidia-smi found {len(uuids)} of the GPUs {','.join(gpus)}")
     elif args.dry_run:
         uuids = [g if g.startswith("GPU-") else f"<UUID of GPU {g}>" for g in gpus]
@@ -444,7 +504,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         die(f"ports {busy} are in use: another server is running. Stop it first: uv run {SCRIPT} stop")
 
     logdir = Path(REPO, "log", "xbench",
-                  f"a{point[0]:.1f}-s{point[1]:.1f}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+                  f"{log_name(deployment, point)}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
     env = clean_env(python_env)
     engine_env(env, python_env, cuda)
     fork_first(env, settings)
@@ -452,16 +512,18 @@ def cmd_start(args: argparse.Namespace) -> int:
                CUDA_MPS_LOG_DIRECTORY=f"{MPS_DIR}/nvidia-log", CUDA_VISIBLE_DEVICES=",".join(uuids),
                VLLM_PROC_LOG=str(logdir / "proc"))
     python = f"{python_env}/bin/python"
-    command = [python, "-m", "muxserve.launch", "--nproc_per_node", str(GPUS), "--master-port",
-               str(INTERNAL_PORTS[0]), YAML, "--server-port", str(INTERNAL_PORTS[1]), "--flexstore-port",
+    command = [python, "-m", "muxserve.launch", "--nproc_per_node", str(need), "--master-port",
+               str(INTERNAL_PORTS[0]), yaml, "--server-port", str(INTERNAL_PORTS[1]), "--flexstore-port",
                str(INTERNAL_PORTS[2]), "--mps-dir", MPS_DIR, "--schedule-approach", "adbs",
                "--max-num-batched-tokens", "2048", "--http-port", str(port),
                "--alpha", repr(point[0]), "--rate-scale", repr(point[1])]
     changed = {k: v for k, v in env.items() if os.environ.get(k) != v}
     removed = sorted(k for k in os.environ if k not in env)
-    started_by = f"xbench hosted case {point[2]}, HTTP port {port}" if hosted else \
-        f"by hand, for xbench case {point[2]}, HTTP port {port}"
-    record = (f"{VERSION}: alpha {point[0]:.1f}, rate scale {point[1]:.1f}, {started_by}, "
+    case = f" {point[2]}" if point[2] else ""
+    started_by = f"xbench hosted case{case}, HTTP port {port}" if hosted else \
+        f"by hand{', for xbench case' + case if case else ''}, HTTP port {port}"
+    what = point_text(deployment, point)
+    record = (f"{VERSION}: {what}, {started_by}, "
               f"GPUs {','.join(gpus)}\ncwd {REPO}\n"
               + "".join(f"export {k}={v}\n" for k, v in sorted(changed.items()))
               + "".join(f"unset {k}\n" for k in removed)
@@ -485,9 +547,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     try:
         check = subprocess.run([python, "-c", "import importlib.util, os, torch; n = torch.cuda.device_count(); "
                                 "s = importlib.util.find_spec('sglang'); print('visible GPUs', n, '| sglang from', "
-                                f"s and os.path.dirname(s.origin)); assert n == {GPUS}"], env=env, cwd=REPO)
+                                f"s and os.path.dirname(s.origin)); assert n == {need}"], env=env, cwd=REPO)
         if check.returncode != 0:
-            raise SystemExit(f"the server environment does not see {GPUS} GPUs")
+            raise SystemExit(f"the server environment does not see {need} GPUs")
         catch_signals(signals_seen)
         log = open(logdir / "server.log", "wb")
         # By hand the server gets its own process group, which Ctrl-C and `stop` signal. Under
@@ -507,13 +569,13 @@ def cmd_start(args: argparse.Namespace) -> int:
         group = server.pid
     STATE.write_text(json.dumps({"repo": str(REPO), "version": VERSION, "script": SCRIPT, "pid": server.pid,
                                  "pgid": group, "hosted": hosted, "log": str(logdir),
-                                 "alpha": point[0], "rate_scale": point[1]}))
+                                 "deployment": deployment, "alpha": point[0], "rate_scale": point[1]}))
     say(f"{VERSION} server started (pid {server.pid}, {started_by}); log {logdir.relative_to(REPO)}/server.log")
-    return supervise(server, logdir / "server.log", point, gpus, port, hosted, signals_seen)
+    return supervise(server, logdir / "server.log", what, gpus, port, hosted, signals_seen, models)
 
 
-def supervise(server: subprocess.Popen, log_path: Path, point: tuple, gpus: list, port: int,
-              hosted: bool, signals_seen: list) -> int:
+def supervise(server: subprocess.Popen, log_path: Path, what: str, gpus: list, port: int,
+              hosted: bool, signals_seen: list, models: tuple) -> int:
     tail = {"text": b"", "ready": False}
     log = open(log_path, "rb")
 
@@ -533,7 +595,7 @@ def supervise(server: subprocess.Popen, log_path: Path, point: tuple, gpus: list
             if hosted:
                 say(f"HTTP entry open on port {port}; xbench measures now")
             else:
-                ready_banner(point, gpus, port)
+                ready_banner(what, gpus, port, models)
         tail["text"] = text[-200:]
 
     while server.poll() is None and not signals_seen:
@@ -593,12 +655,19 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_points(args: argparse.Namespace) -> int:
+    print("Deployments (a case's launch_settings `deployment`; without it the default):")
+    for path in sorted(Path(REPO, DEPLOYMENTS).glob("*.yaml")):
+        yaml = f"{DEPLOYMENTS}/{path.name}"
+        note = "  (default)" if path.stem == DEFAULT_DEPLOYMENT else ""
+        print(f"  {path.stem}{note}: {gpus_needed(yaml)} GPUs, {', '.join(served_models(yaml))}")
+    print(f"\nFigure 5 points on {DEFAULT_DEPLOYMENT} (benches.toml):")
     print("alpha  rate scale  requests  xbench case")
     for alpha, scale, case, requests in POINTS:
         print(f"{alpha:5.1f}  {scale:10.1f}  {requests:8d}  {case}")
     print(f"\nxbench starts the server itself. From the CrossPool checkout:\n"
           f"    CUDA_VISIBLE_DEVICES=0,1,2,3 uv run xbench run --catalog {REPO}/{CATALOG} --case CASE\n"
-          f"By hand: uv run {SCRIPT} start --alpha A --rate-scale S --gpus 0,1,2,3")
+          f"Other models: --catalog {REPO}/{SCRIPT.rsplit('/', 1)[0]}/models.toml\n"
+          f"By hand: uv run {SCRIPT} start [--deployment NAME] --alpha A --rate-scale S --gpus 0,1,2,3")
     return 0
 
 
@@ -621,7 +690,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog=f"uv run {SCRIPT}", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    start = commands.add_parser("start", help="start the server for one Figure 5 point (foreground)")
+    start = commands.add_parser("start", help="start the server for one load point (foreground)")
+    start.add_argument("--deployment", help=f"by hand: a yaml name in {DEPLOYMENTS}/ "
+                       f"(default {DEFAULT_DEPLOYMENT}); see `points`")
     start.add_argument("--alpha", type=float, help="by hand: 0.7, 0.9, 1.3, 1.7 or 2.1")
     start.add_argument("--rate-scale", type=float, help="by hand: 1.0, 1.5, 2.0 or 2.5")
     start.add_argument("--gpus", help="by hand: four GPU indices as nvidia-smi shows them, e.g. 0,1,2,3")

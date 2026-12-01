@@ -3,7 +3,8 @@
 This file replaces what MuxServe-vLLM did inside one P/D rank and nothing else:
 
   * PipeWorker + MuxServe's vLLM LLaMA (flexserver/models/llama.py)
-      -> SGLang's LlamaForCausalLM, built by SGLang's own ModelRunner;
+      -> SGLang's model for the checkpoint (LlamaForCausalLM for the LLaMA family), built
+         by SGLang's own ModelRunner; muxserve/models/<family>.py says where its parts are;
   * vLLM's head-wise PagedAttention (layers/attention.py, MuxServe branch)
       -> HeadwiseAttention below. The K/V store and the decode attention are
          MuxServe-vLLM's own head-wise ops (sglang.kernels.ops.attention.headwise
@@ -44,10 +45,18 @@ import torch
 from torch.multiprocessing.reductions import rebuild_cuda_tensor
 
 from muxserve.logger import get_logger
+from muxserve.models import family_of
 
 logger = get_logger()
 
 EXECUTION_GROUP = "original-sglang"  # read by sglang_hooks.enabled()
+
+# MuxServe's longest request, prompt plus output: its workloads keep to 2048 tokens
+# (workload_utils drops longer ones) and its HTTP entry refuses longer ones (MAX_CONTEXT_TOKENS).
+# The decode CUDA graphs are captured for this context, not for the model's own limit: the
+# head-wise decode kernel keeps 4 bytes of shared memory per context token, and Llama 3.x's
+# 131072 tokens (512 KB) do not fit in an A100 block (163 KB).
+MAX_REQUEST_TOKENS = 2048
 
 
 class InputMetadata:
@@ -167,7 +176,7 @@ class HeadwiseAttention:
 
 
 class _ForwardBatch:
-    """What SGLang's LLaMA layers read from a forward batch on this path."""
+    """What SGLang's layers read from a forward batch on this path."""
 
     def __init__(self, forward_mode, input_metadata: InputMetadata):
         self.forward_mode = forward_mode
@@ -191,7 +200,8 @@ def _scratch_attention(attention: HeadwiseAttention, num_heads: int,
 # SGLang resolves for this machine (cuda_graph_config.decode.bs), largest first
 # on SGLang's global graph pool, inside graph_capture() (graph-mode TP
 # all-reduce), model_capture_mode() and freeze_gc, two warm-ups per size. A
-# batch runs on the smallest captured size that holds it; larger ones eagerly.
+# batch runs on the smallest captured size that holds it; larger ones eagerly, as
+# does one with a longer context than the graphs' (MAX_REQUEST_TOKENS).
 
 
 class _GraphMetadata:
@@ -238,11 +248,11 @@ class DecodeGraphs:
                     for _ in range(2):
                         torch.cuda.synchronize()
                         worker.tp_group.barrier()
-                        worker.model.model(self.input_ids[:bs], self.positions[:bs], batch)
+                        worker.decoder(self.input_ids[:bs], self.positions[:bs], batch)
                 graph = torch.cuda.CUDAGraph()
                 with forward_context(real):
                     with torch.cuda.graph(graph, pool=pool, stream=context.stream):
-                        out = worker.model.model(self.input_ids[:bs], self.positions[:bs], batch)
+                        out = worker.decoder(self.input_ids[:bs], self.positions[:bs], batch)
                 self.graphs[bs], self.outputs[bs] = graph, out
         torch.cuda.synchronize()
         logger.info(f"Captured SGLang decode CUDA graphs for batch sizes {self.sizes} "
@@ -467,7 +477,7 @@ def flexstore_model_loader(load_config, tcp_client, model_name):
             quant_config = _get_quantization_config(model_config,
                                                     self.load_config)
             if quant_config is not None:
-                raise RuntimeError("FlexStore serves FP16 weights only")
+                raise RuntimeError("FlexStore serves unquantized FP16 / BF16 weights only")
             with set_default_torch_dtype(model_config.dtype):
                 with torch.device("meta"):
                     model = _initialize_model(model_config, self.load_config,
@@ -593,11 +603,17 @@ class SGLangWorker:
         self.hf_config = model_config.hf_config
         self.vocab_size = self.hf_config.vocab_size
         self.num_hidden_layers = self.hf_config.num_hidden_layers
-        attn = self.model.model.layers[0].self_attn.attn
+        # Where SGLang's model keeps its parts: the model family's (muxserve/models/), e.g.
+        # model.model, model.model.layers[i].self_attn.attn, model.lm_head for LLaMA.
+        family = family_of(self.hf_config)
+        self.decoder = family.decoder(self.model)
+        self.attention_layers = family.attention_layers(self.model)
+        self.lm_head_weight = family.lm_head_weight(self.model)
+        attn = self.attention_layers[0]
         self.num_heads = attn.tp_q_head_num
         self.num_kv_heads = attn.tp_k_head_num
         self.head_dim = attn.head_dim
-        self.max_context = model_config.context_len
+        self.max_context = min(model_config.context_len, MAX_REQUEST_TOKENS)  # decode graphs'
         self.tp_group = get_tp_group()
         self.attention = None
 
@@ -647,7 +663,7 @@ class SGLangWorker:
                                               self.max_context)
         if self.capture_prefill_graphs:
             self.prefill_graphs = PrefillGraphs(
-                self.model.model, [layer.self_attn.attn for layer in self.model.model.layers],
+                self.decoder, self.attention_layers,
                 self.attention,
                 _scratch_attention(self.attention, self.num_heads, self.num_kv_heads),
                 self.prefill_graph_config.bs, self.num_hidden_layers, self.num_kv_heads,
@@ -677,17 +693,18 @@ class SGLangWorker:
                 hidden_states = graphs.run(input_tensor, positions, input_metadata)
             else:
                 with forward_context(self.forward_context):
-                    hidden_states = self.model.model(
+                    hidden_states = self.decoder(
                         input_tensor, positions,
                         _ForwardBatch(ForwardMode.EXTEND, input_metadata))
         else:
             graphs = self.decode_graphs
-            if graphs is not None and input_metadata.num_generation_tokens <= graphs.max_bs:
+            if (graphs is not None and input_metadata.num_generation_tokens <= graphs.max_bs
+                    and input_metadata.max_context_len <= graphs.max_context):
                 hidden_states = graphs.run(input_tensor, positions, input_metadata)
             else:
                 with forward_context(self.forward_context):
-                    hidden_states = self.model.model(
+                    hidden_states = self.decoder(
                         input_tensor, positions,
                         _ForwardBatch(ForwardMode.DECODE, input_metadata))
-        return greedy_sample(self.model.lm_head.weight, hidden_states,
+        return greedy_sample(self.lm_head_weight, hidden_states,
                              input_metadata, self.vocab_size, self.tp_group)

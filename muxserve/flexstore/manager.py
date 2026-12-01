@@ -12,6 +12,7 @@ from typing import List, Tuple, Iterator, Dict, Union
 from muxserve.config import MuxServeConfig, JobConfig
 from muxserve.logger import get_logger
 from muxserve.flexstore.weight_utils import hf_model_weights_iterator
+from muxserve.models import family_of, head_dim, kv_heads_per_rank
 from muxserve.zmq_utils import ZMQServer
 
 from muxserve.memory_manager import KVStorage
@@ -24,7 +25,10 @@ KVCache = Tuple[torch.Tensor, torch.Tensor]
 
 def replace_numbers_with_value(s: str, replacement_value: int):
     regex_pattern = r'\d+'
-    result = re.sub(regex_pattern, str(replacement_value), s)
+    # Changed: only the first number, the layer index grasp_num reads (was every number, which
+    # turned OPT's fc1 / fc2 into the layer index; LLaMA's names have one number, so nothing
+    # changes for them).
+    result = re.sub(regex_pattern, str(replacement_value), s, count=1)
     return result
 
 
@@ -57,33 +61,19 @@ class WeightStorage:
             weights, job_config, model_config)
         tp_size = job_config.tensor_parallel_size
         pp_size = job_config.pipeline_parallel_size
-        if model_config.model_type == "llama":
-            '''
-            VocabParallelEmbedding: column [vocab, hidden]
-            lm_head: column [vocab, hidden]
+        # The split lists are the model family's (muxserve/models/<family>.py; the LLaMA ones
+        # were here).
+        family = family_of(model_config)
+        # for tensor parallel
+        col_split = family.COL_SPLIT
+        row_split = family.ROW_SPLIT
 
-            input_layernorm: no tp
-            post_attn_layernorm: no tp
-            MLP:
-                gate_up_proj: column [interm*2, hidden]
-                down_proj: row [hidden, interm]
-            Attn:
-                qkv_proj: column [head_dim*(num_q_heads+num_kv_heads), hidden]
-                o_proj: row [num_heads*head_dim, hidden]
-            '''
-            # for tensor parallel
-            col_split = ["qkv_proj", "gate_up_proj", "embed_tokens", "lm_head"]
-            row_split = ["down_proj", "o_proj"]
-
-            # for pipeline parallel
-            pre_process_weights = ["model.embed_tokens.weight"]
-            post_process_weights = ["model.norm.weight", "lm_head.weight"]
-            # pipeline_partition to save the num of hidden layer of every pipeline stage
-            pipeline_partition: List[int] = pipeline_split(
-                model_config.num_hidden_layers, pp_size)
-
-        else:
-            raise RuntimeError("Only Llama supported now")
+        # for pipeline parallel
+        pre_process_weights = family.PRE_PROCESS_WEIGHTS
+        post_process_weights = family.POST_PROCESS_WEIGHTS
+        # pipeline_partition to save the num of hidden layer of every pipeline stage
+        pipeline_partition: List[int] = pipeline_split(
+            model_config.num_hidden_layers, pp_size)
 
         logger.info(f"### Begin to place weights on GPUs ...")
         torch.cuda.synchronize()
@@ -211,119 +201,11 @@ class WeightStorage:
     def reshape_weights(weights: Dict[str, torch.Tensor],
                         job_config: JobConfig, model_config: PretrainedConfig):
         '''
-        For Llama, this method will cat [w_q,w_k,w_v] and [w_gate, w_up]
+        The checkpoint tensors -> the parameters of SGLang's model: the model family's
+        reshape_weights (muxserve/models/<family>.py; the LLaMA one was here).
         '''
-        tp_size = job_config.tensor_parallel_size
-        weights_copy = copy.deepcopy(weights)
-
-        if model_config.model_type == "llama":
-            q_proj_shard_size = (model_config.hidden_size // tp_size)
-            num_kv_heads_replicas = max(
-                1, tp_size // model_config.num_key_value_heads)
-            num_kv_heads_per_gpu = max(
-                1, model_config.num_key_value_heads // tp_size)
-            kv_proj_shard_size = (model_config.hidden_size //
-                                  model_config.num_attention_heads *
-                                  num_kv_heads_per_gpu)
-            attn_weight_specs = [
-                # (weight_name, shard_size, offset)
-                ("q_proj", q_proj_shard_size, 0),
-                ("k_proj", kv_proj_shard_size, q_proj_shard_size),
-                ("v_proj", kv_proj_shard_size,
-                 q_proj_shard_size + kv_proj_shard_size),
-            ]
-            per_rank_qkv_proj_size = q_proj_shard_size + kv_proj_shard_size * 2
-            gate_up_shard_size = model_config.intermediate_size // tp_size
-            per_rank_gate_up_proj_size = gate_up_shard_size * 2
-            # print(f"tp_size: {tp_size}")
-            # print(f"q_proj_shard_size: {q_proj_shard_size}")
-            # print(f"kv_proj_shard_size: {kv_proj_shard_size}")
-            # print(f"per_rank_qkv_proj_size: {per_rank_qkv_proj_size}")
-            # print(f"per_rank_gate_up_proj_size: {per_rank_gate_up_proj_size}")
-            for name, loaded_weight in weights.items():
-                if "rotary_emb.inv_freq" in name:
-                    del weights_copy[name]
-                    continue
-
-                # q_proj: [q_num_heads*head_dim, hidden], k/v_proj: [k/v_num_heads*head_dim, hidden]
-                # cat qkv along the 1st dim: [(2*kv_num_heads+q_num_heads)*head_dim, hidden]
-                is_attn_weight = False
-                for wname, shard_size, offset in attn_weight_specs:
-                    if wname not in name:
-                        continue
-                    cat_weight_name = name.replace(wname, "qkv_proj")
-                    # 1. initialization
-                    if cat_weight_name not in weights_copy:
-                        weights_copy[cat_weight_name] = torch.empty(
-                            ((q_proj_shard_size + 2 * kv_proj_shard_size) *
-                             tp_size, model_config.hidden_size),
-                            dtype=torch.float16)
-
-                    # 2. copy values
-                    cat_weight = weights_copy[cat_weight_name]
-                    for tp_rank in range(tp_size):
-                        if wname in ["k_proj", "v_proj"]:
-                            shard_id = tp_rank // num_kv_heads_replicas
-                        else:
-                            shard_id = tp_rank
-                        # print(
-                        #     f"### copy from {name}: [{shard_size * shard_id}:{shard_size*(shard_id+1)}] to "
-                        #     f"{cat_weight_name} [{offset+(tp_rank*per_rank_qkv_proj_size)}:"
-                        #     f"{offset+shard_size+(tp_rank*per_rank_qkv_proj_size)}]\n"
-                        # )
-                        cat_weight[offset +
-                                   (tp_rank * per_rank_qkv_proj_size):offset +
-                                   shard_size +
-                                   (tp_rank * per_rank_qkv_proj_size)].copy_(
-                                       loaded_weight[shard_size *
-                                                     shard_id:shard_size *
-                                                     (shard_id + 1)])
-                    del weights_copy[name]
-                    is_attn_weight = True
-                    break
-                if is_attn_weight:
-                    continue
-
-                # gate_proj: [intermediate_size, hidden], up_proj: [intermediate_size, hidden]
-                # cat `gate_proj` and `up_proj` along the 1st dim
-                is_gate_up_weight = False
-                for stride_id, wname in enumerate(["gate_proj", "up_proj"]):
-                    if wname not in name:
-                        continue
-                    cat_weight_name = name.replace(wname, "gate_up_proj")
-                    # 1. initialization
-                    if cat_weight_name not in weights_copy:
-                        weights_copy[cat_weight_name] = torch.empty(
-                            (loaded_weight.shape[0] * 2,
-                             loaded_weight.shape[1]),
-                            dtype=torch.float16)
-
-                    # 2. copy values
-                    cat_weight = weights_copy[cat_weight_name]
-                    shard_size = gate_up_shard_size
-                    for tp_rank in range(tp_size):
-                        # print(
-                        #     f"### copy from {name}: [{shard_size * tp_rank}:{shard_size*(tp_rank+1)}] to "
-                        #     f"{cat_weight_name} [{stride_id*shard_size + tp_rank*shard_size*2}:"
-                        #     f"{(stride_id+1)*shard_size+tp_rank*shard_size*2}]\n"
-                        # )
-                        cat_weight[stride_id * shard_size +
-                                   (tp_rank * per_rank_gate_up_proj_size):
-                                   (stride_id + 1) * shard_size +
-                                   (tp_rank *
-                                    per_rank_gate_up_proj_size)].copy_(
-                                        loaded_weight[shard_size *
-                                                      tp_rank:shard_size *
-                                                      (tp_rank + 1)])
-                    del weights_copy[name]
-                    is_gate_up_weight = True
-                    break
-                if is_gate_up_weight:
-                    continue
-        else:
-            raise RuntimeError("Only Llama supported now")
-
-        return weights_copy
+        return family_of(model_config).reshape_weights(weights, job_config,
+                                                       model_config)
 
 
 class FlexStoreManager:
@@ -332,9 +214,9 @@ class FlexStoreManager:
     def __init__(self, muxserve_config: MuxServeConfig):
         self.config = muxserve_config
         self.port = self.config.flexstore_port
-
-        # FIXME: we use 128 currently, but it should be configurable.
-        self.head_size = 128
+        # The head size and dtype of the head-wise KV blocks, from the models (the original fixed
+        # 128 and FP16, which its LLaMA models have).
+        self.head_size, self.kv_dtype = self.kv_block_format()
         self.block_size = self.config.block_size
 
         use_openmpi = os.environ.get("OMPI_COMM_WORLD_SIZE", None) is not None
@@ -402,7 +284,9 @@ class FlexStoreManager:
             model_name = job_config.name
             model_config = AutoConfig.from_pretrained(job_config.model)
             tensor_parallel_size = job_config.tensor_parallel_size
-            num_heads = model_config.num_attention_heads // tensor_parallel_size
+            # KV heads, as the runtime's batch scheduler counts the blocks (was
+            # num_attention_heads, the same for MHA models).
+            num_heads = kv_heads_per_rank(model_config, tensor_parallel_size)
             pipeline_partition = pipeline_split(
                 model_config.num_hidden_layers,
                 job_config.pipeline_parallel_size)
@@ -440,6 +324,22 @@ class FlexStoreManager:
                 self.rank_end)
 
         return res
+
+    def kv_block_format(self) -> Tuple[int, torch.dtype]:
+        '''
+        (head size, dtype) of the KV pool. Every model on it shares the same blocks, one head of
+        one layer each, so all models of a deployment need the same head size and dtype.
+        '''
+        formats = {}
+        for job_config in self.config.job_configs:
+            model_config = AutoConfig.from_pretrained(job_config.model)
+            formats[job_config.name] = (head_dim(model_config),
+                                        job_config.model_dtype)
+        if len(set(formats.values())) != 1:
+            raise RuntimeError(
+                "The models share one head-wise KV pool, so they need one "
+                f"head size and dtype; got {formats}")
+        return next(iter(formats.values()))
 
     def get_num_gpu_blocks(self) -> int:
         # TODO: compute
@@ -484,11 +384,11 @@ class FlexStoreManager:
             num_gpu_blocks = self.get_num_gpu_blocks()
             k_cache = torch.empty(
                 size=(num_gpu_blocks, *k_block_shape),
-                dtype=torch.float16,  # TODO: configure it
+                dtype=self.kv_dtype,  # the models' dtype (was torch.float16)
                 device=f"cuda:{local_rank}")
             v_cache = torch.empty(
                 size=(num_gpu_blocks, *v_block_shape),
-                dtype=torch.float16,  # TODO: configure it
+                dtype=self.kv_dtype,  # the models' dtype (was torch.float16)
                 device=f"cuda:{local_rank}")
             gpu_cache[device_id] = (k_cache, v_cache)
             logger.info(f"Allocate {num_gpu_blocks} blocks "
@@ -521,7 +421,7 @@ class FlexStoreManager:
         for job_config in job_configs:
             model_config = AutoConfig.from_pretrained(job_config.model)
             tensor_parallel_size = job_config.tensor_parallel_size
-            num_heads = model_config.num_attention_heads // tensor_parallel_size
+            num_heads = kv_heads_per_rank(model_config, tensor_parallel_size)
             partition = pipeline_split(
                 model_config.num_hidden_layers,
                 job_config.pipeline_parallel_size)

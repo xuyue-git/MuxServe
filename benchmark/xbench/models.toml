@@ -1,0 +1,87 @@
+# Adapted from CrossPool. Copyright (c) 2026 Yip Coekjan.
+# MIT License: see CROSSPOOL-LICENSE.
+# xbench cases for models other than the paper Figure 5 ones, in the same hosted format as
+# benches.toml. benches.toml stays byte-identical to the original's copy (the Figure 5 comparison);
+# cases that run on the baseline only go here.
+#
+# Each case names its deployment in launch_settings: server.py starts
+# deployments/<deployment>.yaml (the models, GPUs and MuxServe settings), with the point's alpha
+# and rate scale for ADBS. The arrival rates are the server's ones, 2.0 * S / (rank + 1)^alpha
+# req/s, rank = the model's order in the yaml. Requests are generated as in benches.toml.
+#
+# xbench draws the random request lengths from each checkpoint's own context length, and the
+# server takes at most 2048 tokens per request. So only 2048-context models (LLaMA, as in
+# Figure 5, and OPT) get the Figure 5 request lengths; Llama 2 (4096), Llama 3.x (131072) and
+# Qwen3 (40960) cannot be measured with them, so they have no case. Whether each model computes
+# right is checked apart from xbench: benchmark/models/check_tokens.py.
+
+# --- OPT 6.7B + 13B + 30B: alpha 0.7, rate scale 1.0 ------------------------------------
+# 2.0 / 1.2311 / 0.9269 req/s over 60 s: the Figure 5 point (alpha 0.7, rate scale 1.0) with the OPT
+# counterparts of LLaMA 7B / 13B / 30B. Context 2048, so the requests are drawn as in benches.toml.
+[serving_cases.f3ffdd03-7265-4c53-a6a8-675b5a73681b]
+description = "MuxServe, OPT 6.7B, 13B and 30B on 4 GPUs, alpha 0.7 rate scale 1.0: Poisson arrivals at 2.0 / 1.2311 / 0.9269 req/s over 60 s, random prompts and outputs."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b-13b-30b", alpha = 0.7, rate_scale = 1.0 }
+seed = 0
+max_inflight = 128
+warmup_requests_per_target = 0
+request_timeout_seconds = 330.0
+
+[serving_cases.f3ffdd03-7265-4c53-a6a8-675b5a73681b.arrivals]
+kind = "poisson"
+duration_seconds = 60.0
+rates = { "facebook/opt-6.7b" = 2.0, "facebook/opt-13b" = 1.2311444133449163, "facebook/opt-30b" = 0.9269261135439395 }
+
+[[serving_cases.f3ffdd03-7265-4c53-a6a8-675b5a73681b.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.f3ffdd03-7265-4c53-a6a8-675b5a73681b.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.f3ffdd03-7265-4c53-a6a8-675b5a73681b.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 125M + 350M + 1.3B: alpha 0.7, rate scale 1.0 ----------------------------------
+# 2.0 / 1.2311 / 0.9269 req/s over 60 s. Context 2048.
+[serving_cases.a997a5c0-8dfb-4d78-b1c3-3b4426ffe470]
+description = "MuxServe, OPT 125M, 350M and 1.3B on 4 GPUs, alpha 0.7 rate scale 1.0: Poisson arrivals at 2.0 / 1.2311 / 0.9269 req/s over 60 s, random prompts and outputs."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-350m-1.3b", alpha = 0.7, rate_scale = 1.0 }
+seed = 0
+max_inflight = 128
+warmup_requests_per_target = 0
+request_timeout_seconds = 330.0
+
+[serving_cases.a997a5c0-8dfb-4d78-b1c3-3b4426ffe470.arrivals]
+kind = "poisson"
+duration_seconds = 60.0
+rates = { "facebook/opt-125m" = 2.0, "facebook/opt-350m" = 1.2311444133449163, "facebook/opt-1.3b" = 0.9269261135439395 }
+
+[[serving_cases.a997a5c0-8dfb-4d78-b1c3-3b4426ffe470.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.a997a5c0-8dfb-4d78-b1c3-3b4426ffe470.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.a997a5c0-8dfb-4d78-b1c3-3b4426ffe470.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
+output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
+sampling = { temperature = 0.0, ignore_eos = true }

@@ -6,8 +6,9 @@
 
 | 文件 | 谁读 | 管什么 |
 |---|---|---|
-| `fig5-a0.7-s1.0.yaml` | MuxServe 服务端 | 怎么部署：三个 LLaMA 模型、TP4、MPS 100/40、`max_num_seqs` 16、KV 每卡 2 GiB（0.05061）。20 个负载点共用，点由启动命令的 `--alpha`、`--rate-scale` 决定 |
+| `deployments/<名字>.yaml` | MuxServe 服务端 | 怎么部署，每个模型一个文件，要一起跑的每组模型再一个，文件名就是里面的模型。`llama-7b-13b-30b.yaml`：论文 Figure 5 的三个 LLaMA 模型、TP4、MPS 100/40、`max_num_seqs` 16、KV 每卡 2 GiB（0.05061），20 个负载点共用，点由启动命令的 `--alpha`、`--rate-scale` 决定。其余部署设置相同，只是模型不同：LLaMA 族 `llama-7b`、`llama-13b`、`llama-30b`、`llama2-7b`、`llama2-13b`、`llama2-7b-13b`、`llama3.1-8b`、`llama3.2-1b`；Qwen3 族 `qwen3-0.6b`、`qwen3-14b`、`qwen3-0.6b-14b`；OPT 族 `opt-125m`、`opt-350m`、`opt-1.3b`、`opt-125m-350m-1.3b`、`opt-6.7b`、`opt-13b`、`opt-30b`、`opt-6.7b-13b-30b`。见 `benchmark/models/README.md` |
 | `benches.toml` | xbench 客户端 | 论文 Figure 5 的 20 个用例。每个用例写明：用本目录的 `server.py` 启动服务端、这个点的 alpha 和 rate scale、到达率、问题和输出长度怎么生成、贪心解码、最多 128 个同时请求、超时 330 秒 |
+| `models.toml` | xbench 客户端 | 其他模型的用例（只在 baseline 上跑），写法和 `benches.toml` 一样，另在 `launch_settings` 里写 `deployment`（用哪个部署文件） |
 | `server.py` | xbench / 手动 | 启动、停止服务端，只用 Python 标准库 |
 | `.env.example` | `server.py` | 本机设置的样例：SGLang 环境和 CUDA 的路径。复制成 `.env` 再填（git 不收） |
 | `CROSSPOOL-LICENSE` | — | `benches.toml` 写法的 MIT 授权 |
@@ -91,6 +92,34 @@ uv run benchmark/xbench/server.py start --alpha 0.7 --rate-scale 2.0 --gpus 0,1,
 出现 `Server ready` 后，`http://127.0.0.1:18080` 上就能发 OpenAI 格式的请求（`GET /v1/models`、`POST /v1/completions`）。
 `benches.toml` 的用例会自己启动服务端，跑用例前要先停掉手动起的这个（Ctrl-C 或 `stop`）。
 
+## 换模型
+
+和 CrossPool 一样：命令不变，换用例就换模型。用例在 `launch_settings` 里写用哪个部署
+（`deployment = "llama2-7b-13b"`），`server.py` 就启动 `deployments/llama2-7b-13b.yaml`；不写就是
+`llama-7b-13b-30b`，所以 `benches.toml` 的 20 个用例一个字都不用改。xbench 启动服务端时会把用例里的模型传给
+`server.py`，和 yaml 里的模型对不上就报错退出。
+
+```bash
+uv run xbench run --catalog <本仓库>/benchmark/xbench/models.toml --case a997a5c0    # OPT 125M + 350M + 1.3B
+uv run xbench run --catalog <本仓库>/benchmark/xbench/models.toml --case f3ffdd03    # OPT 6.7B + 13B + 30B
+uv run benchmark/xbench/server.py start --deployment llama2-7b-13b --alpha 0.7 --rate-scale 1.0 --gpus 0,1,2,3
+uv run benchmark/xbench/server.py points    # 列出所有部署和它们的模型
+```
+
+加一组新模型：
+
+1. 在 `deployments/` 加一个 yaml，文件名写这组模型；模型的族要有族文件（`muxserve/models/`），
+   一个 yaml 里的模型头维度和精度要相同（共用一个 KV 池）；
+2. 先验证算得对不对：每个模型跑自己的 `tests/suites/models/<模型 ID>/test_model_qualification.py`
+   （调用 `benchmark/models/check_tokens.py`，和原生 SGLang 逐 token 比），结果填进 `benchmark/models/README.md` 的支持表；
+3. 要测性能，在 `models.toml` 加用例，`launch_settings` 写 `deployment`，到达率按 `2.0 × rate_scale / (排名 + 1)^alpha`、
+   排名是 yaml 里模型的顺序。xbench 按模型自己的上下文长度生成请求，服务端只收 2048 以内，所以现在只有上下文 2048
+   的模型（LLaMA、OPT）能用这套请求长度，Llama 2 / 3 和 Qwen3 现在没有性能用例；
+4. xbench 要从模型目录读分词器（CrossPool `xbench/harness/serving/workload.py`）：CrossPool 配置（`XPOOL_CONFIG`）
+   里如果用 `[[models]]` 列了模型，要把新模型的 ID 也加进去。
+
+别的部署的日志在 `log/xbench/<部署>-a<alpha>-s<scale>-<时间>/`；Figure 5 部署的日志名不变。
+
 ### start 具体做了什么
 
 和以前手动启动完全一样，只是不用自己敲：
@@ -99,8 +128,8 @@ uv run benchmark/xbench/server.py start --alpha 0.7 --rate-scale 2.0 --gpus 0,1,
    `CUDA_VISIBLE_DEVICES` 下启动，写编号会被当成 MPS 那几张卡里的相对编号；
 2. 在 `/tmp/mxo-$USER-mps` 起私有 MPS，并确认环境里看得到 4 张卡；
 3. 用 `.env` 里的环境运行
-   `python -m muxserve.launch --nproc_per_node 4 --master-port 39335 benchmark/xbench/fig5-a0.7-s1.0.yaml --server-port 29702 --flexstore-port 33651 --mps-dir /tmp/mxo-$USER-mps --schedule-approach adbs --max-num-batched-tokens 2048 --http-port P --alpha A --rate-scale S`，
-   `P` 是 xbench 挑的端口，手动时是 18080；
+   `python -m muxserve.launch --nproc_per_node 4 --master-port 39335 benchmark/xbench/deployments/llama-7b-13b-30b.yaml --server-port 29702 --flexstore-port 33651 --mps-dir /tmp/mxo-$USER-mps --schedule-approach adbs --max-num-batched-tokens 2048 --http-port P --alpha A --rate-scale S`，
+   `P` 是 xbench 挑的端口，手动时是 18080；别的部署换成它的 yaml，`--nproc_per_node` 是 yaml 里的 `num_gpus`；
 4. xbench 启动时，服务端留在 xbench 管的进程组里（xbench 要求监听端口的进程在这个组里），
    并把命令写进 xbench 运行目录的 `launch/commands.json` 留作记录。
 
@@ -116,6 +145,7 @@ yaml 里模型路径的最后两段，例如 `huggyllama/llama-7b`。xbench 发 
 调度不动：请求进的还是原来那个等待队列。旧版 xbench 用的 `POST /models/<模型>/generate` 也还在。
 
 - 原版用同样的方式：原版仓库（`Muxserve-change` 分支）的 `examples/xbench/` 下有同一份 `benches.toml` 和它自己的 `server.py`，
-  `--catalog` 换成那份就是测原版，见那边的 `README.md`。原版的 yaml 和本目录的 `fig5-a0.7-s1.0.yaml`
-  逐字节相同（sha256 `7134a3df…`）；这份 yaml 里的注释也是原版那份的原文，所以写的是 `examples/xbench` 和旧用例。
+  `--catalog` 换成那份就是测原版，见那边的 `README.md`。原版的 `fig5-a0.7-s1.0.yaml` 和本目录的
+  `deployments/llama-7b-13b-30b.yaml` 逐字节相同（sha256 `7134a3df…`，只是换了位置和名字）；这份 yaml 里的注释
+  也是原版那份的原文，所以写的是 `examples/xbench` 和旧用例。
 - 同一时间只能跑一个服务端：原版和 baseline 用同样的内部端口和 MPS 目录。另一个还在跑时，`start` 会提示先 `stop`。

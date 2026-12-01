@@ -32,6 +32,7 @@ from muxserve.constants import PREEMPT_REQ_NAME_FMT
 from muxserve.flexserver.partition import pipeline_split
 from muxserve.flexserver.sglang_worker import SGLangWorker
 from muxserve.logger import get_logger
+from muxserve.models import kv_heads_per_rank
 from muxserve.shm_utils import dump_to_shared_var, load_from_shared_var
 
 logger = get_logger()
@@ -51,8 +52,10 @@ def _get_max_len(hf_config) -> int:
     rope_scaling = getattr(hf_config, "rope_scaling", None)
     # Newer transformers fill rope_scaling with {"rope_type": "default", ...} where the
     # transformers vLLM 0.2.0 ran with left it None: both mean no scaling.
+    # Llama 3.x's "llama3" scaling (newer than vLLM 0.2.0): its max_position_embeddings is
+    # already the scaled length, so later vLLM versions do not multiply it by the factor.
     if isinstance(rope_scaling, dict) and rope_scaling.get(
-            "rope_type", rope_scaling.get("type")) in (None, "default"):
+            "rope_type", rope_scaling.get("type")) in (None, "default", "llama3"):
         rope_scaling = None
     if rope_scaling is not None:
         assert "factor" in rope_scaling
@@ -61,10 +64,10 @@ def _get_max_len(hf_config) -> int:
 
 
 def _get_num_kv_heads(hf_config, tensor_parallel_size: int) -> int:
-    """vLLM 0.2.0 ModelConfig.get_num_kv_heads for the LLaMA family."""
-    if getattr(hf_config, "num_key_value_heads", None) is not None:
-        return hf_config.num_key_value_heads // tensor_parallel_size
-    return hf_config.num_attention_heads // tensor_parallel_size
+    """vLLM 0.2.0 ModelConfig.get_num_kv_heads for the LLaMA family.
+    Changed: muxserve.models.kv_heads_per_rank, the count FlexStore allocates with (the same
+    value; it refuses KV heads that do not split over the ranks)."""
+    return kv_heads_per_rank(hf_config, tensor_parallel_size)
 
 
 class SGLangRuntime:

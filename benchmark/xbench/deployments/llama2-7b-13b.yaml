@@ -1,0 +1,25 @@
+# Llama-2 7B and 13B on 4 GPUs, for cases with launch_settings deployment = "llama2-7b-13b"
+# (models.toml). Same MuxServe settings as llama-7b-13b-30b.yaml (the paper Figure 5 deployment):
+# TP4 on GPUs 0-3, MPS 100 / 40, max_num_seqs 16, KV 2 GiB per GPU (0.05061 of 40 GB). Only the
+# models differ. ADBS ranks the models in this order: 7B rank 0, 13B rank 1.
+num_gpus: 4
+max_num_seqs: 16
+overload_threshold: 3
+gpu_memory_utilization: 0.05061
+workloads:
+  workload_file: null
+models:
+  - name: llama-2-7b
+    model: /storage/crosspool-models/meta-llama/Llama-2-7b-hf
+    tensor_parallel_size: 4
+    pipeline_parallel_size: 1
+    placement: [[0, 1, 2, 3]]
+    mps_percentage: [100, 40]
+    model_dtype: fp16
+  - name: llama-2-13b
+    model: /storage/crosspool-models/meta-llama/Llama-2-13b-hf
+    tensor_parallel_size: 4
+    pipeline_parallel_size: 1
+    placement: [[0, 1, 2, 3]]
+    mps_percentage: [100, 40]
+    model_dtype: fp16

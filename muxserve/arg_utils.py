@@ -8,7 +8,8 @@ from typing import Optional
 
 from muxserve.config import JobConfig, MuxServeConfig
 
-DTYPE_MAP = {"fp16": torch.float16}
+# bf16: BF16 checkpoints (Llama 3.x) keep their own dtype, in FlexStore and in SGLang.
+DTYPE_MAP = {"fp16": torch.float16, "bf16": torch.bfloat16}
 
 
 @dataclass

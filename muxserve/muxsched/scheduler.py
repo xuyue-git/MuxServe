@@ -19,6 +19,7 @@ from muxserve.config import MuxServeConfig
 from muxserve.constants import (SM_HOLD_NAME_FMT, ADD_REQ_NAME_FMT,
                               RET_REQ_NAME_FMT, PREEMPT_REQ_NAME_FMT)
 from muxserve.flexserver.partition import pipeline_split
+from muxserve.models import kv_heads_per_rank
 from muxserve.muxsched.launcher import launch_flexserver_process
 from muxserve.muxsched.resource import SMResource, SMPart
 from muxserve.muxsched.workload_utils import get_workload, Workload, Request
@@ -241,7 +242,9 @@ class MuxScheduler:
             model_name = job_config.name
             model_config = AutoConfig.from_pretrained(job_config.model)
             tensor_parallel_size = job_config.tensor_parallel_size
-            num_heads = model_config.num_attention_heads // tensor_parallel_size
+            # KV heads, as FlexStore allocates the blocks (was num_attention_heads, the same
+            # for MHA models).
+            num_heads = kv_heads_per_rank(model_config, tensor_parallel_size)
             partition = pipeline_split(
                 model_config.num_hidden_layers,
                 job_config.pipeline_parallel_size)
