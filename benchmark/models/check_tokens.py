@@ -25,6 +25,12 @@ text diverges from there. Its position and both tokens are recorded to look into
     uv run benchmark/models/check_tokens.py --deployment llama2-7b-13b --gpus 0,1,2,3 --dry-run
     uv run benchmark/models/check_tokens.py --deployment llama2-7b-13b --gpus 0,1,2,3 --model meta-llama/Llama-2-7b-hf
 
+--concurrent sends the baseline every request at once instead (all the checked models' prompts),
+so its decode batches hold several sequences, as under a real load; plain SGLang still answers one
+at a time. The check fails (2) unless every request had its first output token before any one
+ended, i.e. they were all generating together; results.json records the times (baseline_seconds:
+sent, first output, end).
+
 --model checks one model of the deployment (plain SGLang for it alone; the baseline still serves
 the whole deployment). Each model's own suite, tests/suites/models/<model-id>/
 test_model_qualification.py, runs this with the model's own single-model deployment and its
@@ -47,6 +53,7 @@ import subprocess
 import sys
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
@@ -114,15 +121,16 @@ def http_json(port: int, method: str, path: str, body=None, timeout: float = 600
         conn.close()
 
 
-def http_stream_ids(port: int, path: str, body: dict, timeout: float = 600) -> list:
-    """The baseline's /models/<model>/generate: SSE frames with the cumulative output_ids."""
+def http_stream_ids(port: int, path: str, body: dict, timeout: float = 600) -> tuple:
+    """The baseline's /models/<model>/generate: SSE frames with the cumulative output_ids. Returns
+    the last frame's output_ids and when the first frame with output came."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:
             raise RuntimeError(f"POST {path}: HTTP {response.status}: {response.read()[:300]!r}")
-        last, done = None, False
+        last, first, done = None, None, False
         for raw in response:
             line = raw.strip()
             if not line.startswith(b"data: "):
@@ -131,9 +139,11 @@ def http_stream_ids(port: int, path: str, body: dict, timeout: float = 600) -> l
                 done = True
                 break
             last = json.loads(line[6:])["output_ids"]
+            if first is None and last:
+                first = time.time()
         if not done or last is None:
             raise RuntimeError(f"POST {path}: the stream ended without its last frame")
-        return last
+        return last, first
     finally:
         conn.close()
 
@@ -239,8 +249,10 @@ def run_reference(args, settings, model, gpus, logdir) -> list:
         log.close()
 
 
-def run_baseline(args, models, reference, logdir) -> dict:
-    """The baseline with the whole deployment: {model name: [output_ids per prompt]}."""
+def run_baseline(args, models, reference, logdir) -> tuple:
+    """The baseline with the whole deployment: {model name: [output_ids per prompt]} and
+    {model name: [(sent, first output, end) per prompt]}, one request at a time or (--concurrent)
+    all at once."""
     command = baseline_command(args)
     say(f"baseline: {' '.join(command)}")
     served = sorted(server.served_models(server.deployment_yaml(args.deployment)))
@@ -250,17 +262,30 @@ def run_baseline(args, models, reference, logdir) -> dict:
     try:
         wait_ready(server.MANUAL_HTTP_PORT, proc, "the baseline", args.startup_timeout,
                    lambda data: sorted(m["id"] for m in data.get("data", [])) == served)
-        answers = {}
-        for model in models:
-            answers[model["name"]] = []
-            for index, item in enumerate(reference[model["name"]]):
-                ids = http_stream_ids(server.MANUAL_HTTP_PORT, f"/models/{model['name']}/generate", {
-                    "rid": f"check-{model['name']}-{index}", "input_ids": item["input_ids"], "stream": True,
-                    "sampling_params": {"max_new_tokens": args.output_tokens, "temperature": 0,
-                                        "ignore_eos": True}})
-                answers[model["name"]].append(ids)
-                say(f"  baseline {model['name']}: prompt {index + 1} -> {len(ids)} tokens")
-        return answers
+        jobs = [(model["name"], index, item) for model in models
+                for index, item in enumerate(reference[model["name"]])]
+
+        def ask(job):
+            name, index, item = job
+            start = time.time()
+            ids, first = http_stream_ids(server.MANUAL_HTTP_PORT, f"/models/{name}/generate", {
+                "rid": f"check-{name}-{index}", "input_ids": item["input_ids"], "stream": True,
+                "sampling_params": {"max_new_tokens": args.output_tokens, "temperature": 0,
+                                    "ignore_eos": True}})
+            say(f"  baseline {name}: prompt {index + 1} -> {len(ids)} tokens")
+            return ids, (start, first, time.time())
+
+        if args.concurrent:
+            with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                done = list(pool.map(ask, jobs))
+        else:
+            done = [ask(job) for job in jobs]
+        answers = {model["name"]: [] for model in models}
+        times = {model["name"]: [] for model in models}
+        for (name, _, _), (ids, span) in zip(jobs, done):
+            answers[name].append(ids)
+            times[name].append(span)
+        return answers, times
     finally:
         stop_baseline(proc)
         log.close()
@@ -300,6 +325,8 @@ def main() -> int:
     parser.add_argument("--model", help="check only this model of the deployment, by its ID "
                         "(<organisation>/<model>, e.g. meta-llama/Llama-2-7b-hf); the baseline still "
                         "serves the whole deployment")
+    parser.add_argument("--concurrent", action="store_true",
+                        help="send the baseline all the requests at once (plain SGLang: one at a time)")
     parser.add_argument("--output-tokens", type=int, default=128, help="output tokens per prompt (128)")
     parser.add_argument("--reference-port", type=int, default=18090, help="plain SGLang's HTTP port (18090)")
     parser.add_argument("--reference-arg", action="append", default=[], metavar="ARG",
@@ -334,7 +361,8 @@ def main() -> int:
                   + " ".join(reference_command(settings, model, args.reference_port, args.reference_arg)))
         print(" ".join(baseline_command(args)))
         say(f"dry run: nothing started; {len(checked)} models x {len(PROMPTS)} prompts, "
-            f"{args.output_tokens} output tokens each")
+            f"{args.output_tokens} output tokens each, "
+            f"{'all at once' if args.concurrent else 'one at a time'} on the baseline")
         return 0
     if not Path("/proc").is_dir():
         die("the check runs on the Linux server")
@@ -346,6 +374,7 @@ def main() -> int:
         say(f"GPU {index} {uuid} {used} MiB used{note}")
 
     label = args.deployment if args.model is None else f"{args.deployment}-{checked[0]['name']}"
+    label += "-concurrent" if args.concurrent else ""
     logdir = Path(REPO, "log", "models", f"{label}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
     logdir.mkdir(parents=True)
     (logdir / "versions.txt").write_text(server.versions_text())
@@ -356,18 +385,38 @@ def main() -> int:
     for model in checked:
         reference[model["name"]] = run_reference(args, settings, model, gpus, logdir)
         (logdir / "reference.json").write_text(json.dumps(reference))
-    baseline = run_baseline(args, checked, reference, logdir)
+    baseline, times = run_baseline(args, checked, reference, logdir)
     lines, results, all_equal = compare(checked, reference, baseline)
+    spans = [span for name in times for span in times[name]]
+    t0 = min(sent for sent, _, _ in spans)
+    for name in times:
+        for row, span in zip(results[name]["prompts"], times[name]):
+            # When the request was sent, its first output came and it ended (seconds from the first send).
+            row["baseline_seconds"] = [None if t is None else round(t - t0, 3) for t in span]
+    together = None
+    if args.concurrent:
+        # Every request already generating before any one ended: they were decoded together.
+        firsts = [first for _, first, _ in spans]
+        last_first = None if None in firsts else max(firsts)
+        first_end = min(end for _, _, end in spans)
+        together = last_first is not None and first_end > last_first
+        lines.append(f"baseline: {len(spans)} requests sent at once; "
+                     + (f"all generating together from {last_first - t0:.2f} s to {first_end - t0:.2f} s"
+                        if together else "one ended before another had its first output, so they were "
+                                         "NOT all generating together: the check did not test batching"))
     header = (f"deployment {args.deployment}{'' if args.model is None else ', model ' + args.model}, "
               f"GPUs {args.gpus}, {len(PROMPTS)} prompts, greedy, "
-              f"EOS ignored, {args.output_tokens} output tokens; plain SGLang vs the baseline")
+              f"EOS ignored, {args.output_tokens} output tokens; plain SGLang (one request at a time) "
+              f"vs the baseline ({'all requests at once' if args.concurrent else 'one request at a time'})")
     (logdir / "results.json").write_text(json.dumps({
         "deployment": args.deployment, "model": args.model, "gpus": args.gpus,
-        "output_tokens": args.output_tokens,
+        "output_tokens": args.output_tokens, "concurrent": args.concurrent, "generating_together": together,
         "prompts": list(PROMPTS), "models": results, "all_equal": all_equal}, indent=1))
     (logdir / "summary.txt").write_text(header + "\n" + "\n".join(lines) + "\n")
     print("\n" + header + "\n" + "\n".join(lines))
     say(f"results in {logdir.relative_to(REPO)}")
+    if together is False:
+        return 2
     return 0 if all_equal else 1
 
 

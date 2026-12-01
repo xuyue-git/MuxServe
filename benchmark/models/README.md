@@ -22,7 +22,8 @@
 
 同一族不算数，每个模型 ID 要自己的验证结果（CrossPool `docs/supported-models.md` 的规则）。
 下表的模型都在 2026-11-30 用 4 张 A100-40GB 验证过（3 个问题，每个 128 个 token，和原生 SGLang 逐 token 比）。
-"打平"：不一样的位置上，原生 SGLang 自己的前两个候选分数只差一个精度刻度或完全相同，算通过。
+"打平"：不一样的位置上，原生 SGLang 自己的前两个候选分数只差一两个精度刻度或完全相同，算通过
+（拿不到原始分数，刻度按分数大小推，所以写一两个）。
 
 | 模型 ID | 部署 | 和原生 SGLang 逐 token | 和同族一起跑 | xbench 用例 | 说明 |
 |---|---|---|---|---|---|
@@ -42,6 +43,11 @@
 | facebook/opt-13b | opt-13b | 3/3 一样 | 同上：一样 | 同上 | 同上 |
 | facebook/opt-30b | opt-30b | 3/3 一样 | 同上：一样 | 同上 | 同上 |
 
+同时发（`--concurrent`，2026-12-02，同样 4 张卡，每个模型单独部署）：baseline 同时收 3 个问题，
+日志里 127 步解码每一步都是 3 个请求一批。llama-7b、Qwen3-0.6B、Meta-Llama-3.1-8B 3/3 一样；
+Llama-3.2-1B（第 1 题第 104 个 token）和 Qwen3-14B（第 3 题第 57 个 token）2/3 一样，1 处打平。
+4 个 GQA 模型都在内；其余模型（都是 MHA）和组合部署没有同时发过。
+
 "会被长度挡住"：xbench 按模型自己的上下文长度生成随机请求，服务端一个请求最多收 2048 个 token
 （`muxserve/muxsched/http_scheduler.py` 的 `MAX_CONTEXT_TOKENS`），xbench 发请求前检查到超长就整个用例退出。
 所以只给上下文 2048 的模型（LLaMA 1、OPT）加了用例。逐 token 验证不受影响：它的请求都在 2048 以内。
@@ -57,10 +63,14 @@ Qwen3 按 config.json 原样跑（40960），没开 YaRN。
 ```bash
 uv run tests/suites/models/Qwen/Qwen3-0.6B/test_model_qualification.py --gpus 0,1,2,3 --dry-run   # 只打印命令
 uv run tests/suites/models/Qwen/Qwen3-0.6B/test_model_qualification.py --gpus 0,1,2,3
+uv run tests/suites/models/Qwen/Qwen3-0.6B/test_model_qualification.py --gpus 0,1,2,3 --concurrent   # baseline 同时收 3 个请求
 uv run benchmark/models/check_tokens.py --deployment qwen3-0.6b-14b --gpus 0,1,2,3               # 一个部署的模型一起验
 ```
 
 - 3 个固定问题（`check_tokens.py` 里的 `PROMPTS`），贪心、不在 EOS 停、每个生成 128 个 token，一次只发一个请求；
+- `--concurrent`：baseline 这边把所有问题同时发出去，解码时一批里有多个请求（原生 SGLang 仍然一次一个）。
+  要求每个请求都出了第一个 token 以后才有请求结束，也就是确实在一起生成，否则算出错（退出码 2）；
+  结果文件夹名带 `-concurrent`；
 - 原生 SGLang：只为这个模型启动，同一个环境、同一个 SGLang 分支、同样的 TP，其余全用 SGLang 默认；
 - baseline：`server.py start --deployment ...`，启动部署里的模型，只问这个模型。验证脚本用单模型部署，只启动它；
   用组合部署（上面第三条命令）就是几个一起启动，和做实验时一样；
@@ -97,7 +107,7 @@ for f in tests/suites/integration/models/test_registry.py tests/suites/integrati
   可块表是按 KV 头排的（MuxServe-vLLM 原版就这样，它只跑 MHA）。GQA 模型一批里有 2 个以上请求时，
   会读到别的请求的 KV。修复是 fork 里 `attention_headwise_kernels.cu` 的一行，要重新编译。
   GPU 上的检查：`tests/suites/unit/headwise/test_decode_attention.py`，修之前 MHA 过、GQA 不过，修之后全过。
-  逐 token 验证一次只发一个请求，查不出这个问题；同时发多个请求的逐 token 验证还没做。
+  逐 token 验证默认一次只发一个请求，查不出这个问题；`--concurrent` 每一步解码 3 个请求一批，4 个 GQA 模型都过了（见支持表下面）。
 - **解码 CUDA graph 按 2048 个 token 录**（`sglang_worker.py` 的 `MAX_REQUEST_TOKENS`，MuxServe 一个请求的上限），
   不按模型自己的上下文长度。原因：head-wise 解码内核每个上下文 token 要 4 字节共享内存，Llama 3.x 的 131072 要 512 KB，
   A100 一个 block 最多 163 KB，录 graph 时就会出错。上下文超过 2048 的批（现在的入口发不出来）不走 graph，直接算。
