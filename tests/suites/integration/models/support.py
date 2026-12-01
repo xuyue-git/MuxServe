@@ -34,9 +34,8 @@ def pad64(n):
 
 def ref_qkv(q, k, v, heads, kv, tp, r):
     hd = k.shape[0] // kv
-    qs, ks = heads // tp * hd, max(1, kv // tp) * hd
-    s = r // max(1, tp // kv)  # QKVParallelLinear: shard_id = tp_rank // num_kv_head_replicas
-    return torch.cat([q[r * qs:(r + 1) * qs], k[s * ks:(s + 1) * ks], v[s * ks:(s + 1) * ks]])
+    qs, ks = heads // tp * hd, kv // tp * hd
+    return torch.cat([q[r * qs:(r + 1) * qs], k[r * ks:(r + 1) * ks], v[r * ks:(r + 1) * ks]])
 
 
 def ref_col(w, tp, r):
