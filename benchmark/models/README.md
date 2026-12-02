@@ -21,21 +21,22 @@
 ## 支持表
 
 同一族不算数，每个模型 ID 要自己的验证结果（CrossPool `docs/supported-models.md` 的规则）。
-下表的模型都在 2026-11-30 用 4 张 A100-40GB 验证过（3 个问题，每个 128 个 token，和原生 SGLang 逐 token 比）。
+下表的模型都在 2026-11-30 用 4 张 A100-40GB 验证过（3 个问题，每个 128 个 token，和原生 SGLang 逐 token 比）；
+"和同族一起跑"一列是 2026-12-02 同时发（`--concurrent`）的结果（见表下面）。
 "打平"：不一样的位置上，原生 SGLang 自己的前两个候选分数只差一两个精度刻度或完全相同，算通过
 （拿不到原始分数，刻度按分数大小推，所以写一两个）。
 
 | 模型 ID | 部署 | 和原生 SGLang 逐 token | 和同族一起跑 | xbench 用例 | 说明 |
 |---|---|---|---|---|---|
-| huggyllama/llama-7b | llama-7b | 3/3 一样 | `llama-7b-13b-30b`：一样 | Figure 5 的 20 个（`benches.toml`） | FP16，MHA |
-| huggyllama/llama-13b | llama-13b | 2/3 一样，1 处打平 | 同上：同一处打平 | 同上 | FP16，MHA |
+| huggyllama/llama-7b | llama-7b | 3/3 一样 | `llama-7b-13b-30b`：1 处打平 | Figure 5 的 20 个（`benches.toml`） | FP16，MHA |
+| huggyllama/llama-13b | llama-13b | 2/3 一样，1 处打平 | 同上：一样 | 同上 | FP16，MHA |
 | huggyllama/llama-30b | llama-30b | 3/3 一样 | 同上：一样 | 同上 | FP16，MHA |
 | meta-llama/Llama-2-7b-hf | llama2-7b | 3/3 一样 | `llama2-7b-13b`：一样 | 没有，会被长度挡住 | FP16，MHA，上下文 4096 |
-| meta-llama/Llama-2-13b-hf | llama2-13b | 3/3 一样 | 同上：一样 | 同上 | FP16，MHA。原生 SGLang 要 `--tokenizer-path` 指向 Llama-2-7b-hf（13B 没有 tokenizer.json，服务器的 protobuf 转不了；另外 4 个分词器文件和 7B 的相同） |
+| meta-llama/Llama-2-13b-hf | llama2-13b | 3/3 一样 | 同上：一样 | 同上 | FP16，MHA。原生 SGLang 要 `--tokenizer-path` 指向 Llama-2-7b-hf（验证时加 `--reference-arg=--tokenizer-path --reference-arg=<Llama-2-7b-hf 的路径>`；13B 没有 tokenizer.json，服务器的 protobuf 转不了；另外 4 个分词器文件和 7B 的相同） |
 | LLM-Research/Meta-Llama-3.1-8B | llama3.1-8b | 2/3 一样，1 处打平 | — | 同上 | BF16，GQA，上下文 131072。11-30 是 3/3 一样；12-01 重跑两次（改动前、改动后的代码）都在第 3 题第 35 个 token 打平，原生 SGLang 那里前两个候选分数完全相同 |
 | LLM-Research/Llama-3.2-1B | llama3.2-1b | 1/3 一样，2 处打平 | — | 同上 | BF16，GQA，头 64 维 |
 | Qwen/Qwen3-0.6B | qwen3-0.6b | 3/3 一样 | `qwen3-0.6b-14b`：一样 | 同上 | BF16，GQA 16/8，输出层和词嵌入共用 |
-| Qwen/Qwen3-14B | qwen3-14b | 2/3 一样，1 处打平 | 同上：同一处打平 | 同上 | BF16，GQA 40/8 |
+| Qwen/Qwen3-14B | qwen3-14b | 2/3 一样，1 处打平 | 同上：1 处打平 | 同上 | BF16，GQA 40/8 |
 | facebook/opt-125m | opt-125m | 3/3 一样 | `opt-125m-350m-1.3b`：一样 | `a997a5c0`，已跑 | FP16，MHA，头 64 维 |
 | facebook/opt-350m | opt-350m | 3/3 一样 | 同上：一样 | 同上 | 同上；嵌入 512 宽，层 1024 宽，先算后归一化 |
 | facebook/opt-1.3b | opt-1.3b | 3/3 一样 | 同上：一样 | 同上 | FP16，MHA，头 64 维 |
@@ -43,10 +44,15 @@
 | facebook/opt-13b | opt-13b | 3/3 一样 | 同上：一样 | 同上 | 同上 |
 | facebook/opt-30b | opt-30b | 3/3 一样 | 同上：一样 | 同上 | 同上 |
 
-同时发（`--concurrent`，2026-12-02，同样 4 张卡，每个模型单独部署）：baseline 同时收 3 个问题，
-日志里 127 步解码每一步都是 3 个请求一批。llama-7b、Qwen3-0.6B、Meta-Llama-3.1-8B 3/3 一样；
-Llama-3.2-1B（第 1 题第 104 个 token）和 Qwen3-14B（第 3 题第 57 个 token）2/3 一样，1 处打平。
-4 个 GQA 模型都在内；其余模型（都是 MHA）和组合部署没有同时发过。
+同时发（`--concurrent`，2026-12-02，同样 4 张卡）：baseline 同时收到所有问题，
+每个模型的日志里 127 步解码每一步都是 3 个请求一批。
+
+- 单模型部署：llama-7b、Qwen3-0.6B、Meta-Llama-3.1-8B 3/3 一样；
+  Llama-3.2-1B（第 1 题第 104 个 token）和 Qwen3-14B（第 3 题第 57 个 token）2/3 一样，1 处打平。
+- 组合部署（上表"和同族一起跑"一列，5 组，一组 6 或 9 个请求一起发，几个模型同时在生成）：13 个模型里 11 个 3/3 一样；
+  llama-7b 第 3 题第 108 个 token 打平（原生 SGLang 两个候选分数完全相同），Qwen3-14B 和单模型部署时同一处打平。
+
+表里 15 个模型都同时发过。
 
 "会被长度挡住"：xbench 按模型自己的上下文长度生成随机请求，服务端一个请求最多收 2048 个 token
 （`muxserve/muxsched/http_scheduler.py` 的 `MAX_CONTEXT_TOKENS`），xbench 发请求前检查到超长就整个用例退出。
@@ -73,7 +79,7 @@ uv run benchmark/models/check_tokens.py --deployment qwen3-0.6b-14b --gpus 0,1,2
   结果文件夹名带 `-concurrent`；
 - 原生 SGLang：只为这个模型启动，同一个环境、同一个 SGLang 分支、同样的 TP，其余全用 SGLang 默认；
 - baseline：`server.py start --deployment ...`，启动部署里的模型，只问这个模型。验证脚本用单模型部署，只启动它；
-  用组合部署（上面第三条命令）就是几个一起启动，和做实验时一样；
+  用组合部署（上面最后一条命令）就是几个一起启动，和做实验时一样；
 - 结果在 `log/models/<部署>-<模型名>-<时间>/`（一个部署一起验时是 `log/models/<部署>-<时间>/`）：
   `summary.txt` 每个模型一行，`results.json` 有全部 token。全部一致退出码 0，有不一致 1，出错 2。
 - 不一致不一定是 bug：两个候选概率几乎一样时，不同内核的舍入可能让它们换位，后面就全不同了。
