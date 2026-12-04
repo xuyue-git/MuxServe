@@ -167,9 +167,9 @@ def deployment_yaml(name: str) -> str:
     """deployments/<name>.yaml, relative to the repository (the path muxserve.launch is given)."""
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
         die(f"deployment {name!r}: give a file name in {DEPLOYMENTS}/, without .yaml")
-    yaml = f"{DEPLOYMENTS}/{name}.yaml"
+    yaml = f"{DEPLOYMENTS}/{name}.toml"
     if not Path(REPO, yaml).is_file():
-        known = sorted(path.stem for path in Path(REPO, DEPLOYMENTS).glob("*.yaml"))
+        known = sorted(path.stem for path in Path(REPO, DEPLOYMENTS).glob("*.toml"))
         die(f"there is no {yaml}; the deployments are: {', '.join(known) or '(none)'}")
     return yaml
 
@@ -177,13 +177,13 @@ def deployment_yaml(name: str) -> str:
 def served_models(yaml: str) -> tuple:
     """The yaml's checkpoints as xbench names them, <organisation>/<model>: the last two parts of
     each model path (muxserve/muxsched/http_scheduler.py names them the same way)."""
-    paths = re.findall(r"^\s*model:\s*(\S+)\s*$", Path(REPO, yaml).read_text(), re.M)
+    paths = re.findall(r'^\s*model\s*=\s*"([^"]+)"\s*$', Path(REPO, yaml).read_text(), re.M)
     return tuple("/".join(PurePosixPath(path).parts[-2:]) for path in paths)
 
 
 def gpus_needed(yaml: str) -> int:
     """The yaml's num_gpus: the GPUs the server is started on."""
-    found = re.findall(r"^num_gpus:\s*(\d+)\s*$", Path(REPO, yaml).read_text(), re.M)
+    found = re.findall(r"^num_gpus\s*=\s*(\d+)\s*$", Path(REPO, yaml).read_text(), re.M)
     if len(found) != 1:
         die(f"{yaml}: expected one top-level num_gpus")
     return int(found[0])
@@ -656,7 +656,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 def cmd_points(args: argparse.Namespace) -> int:
     print("Deployments (a case's launch_settings `deployment`; without it the default):")
-    for path in sorted(Path(REPO, DEPLOYMENTS).glob("*.yaml")):
+    for path in sorted(Path(REPO, DEPLOYMENTS).glob("*.toml")):
         yaml = f"{DEPLOYMENTS}/{path.name}"
         note = "  (default)" if path.stem == DEFAULT_DEPLOYMENT else ""
         print(f"  {path.stem}{note}: {gpus_needed(yaml)} GPUs, {', '.join(served_models(yaml))}")

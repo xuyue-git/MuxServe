@@ -96,10 +96,10 @@ def deployment_models(yaml: str) -> list:
     """The yaml's models in order: name, checkpoint path, ID (<organisation>/<model>, the last two
     parts of the path, as xbench and the HTTP entry name it), TP size, placement (GPU positions)."""
     text = Path(REPO, yaml).read_text()
-    names = re.findall(r"^\s*-\s*name:\s*(\S+)\s*$", text, re.M)
-    paths = re.findall(r"^\s*model:\s*(\S+)\s*$", text, re.M)
-    tps = re.findall(r"^\s*tensor_parallel_size:\s*(\d+)\s*$", text, re.M)
-    places = re.findall(r"^\s*placement:\s*\[\[([\d,\s]+)\]\]\s*$", text, re.M)
+    names = re.findall(r'^\s*name\s*=\s*"([^"]+)"\s*$', text, re.M)
+    paths = re.findall(r'^\s*model\s*=\s*"([^"]+)"\s*$', text, re.M)
+    tps = re.findall(r"^\s*tensor_parallel_size\s*=\s*(\d+)\s*$", text, re.M)
+    places = re.findall(r"^\s*placement\s*=\s*\[\[([\d,\s]+)\]\]\s*$", text, re.M)
     if not names or not len(names) == len(paths) == len(tps) == len(places):
         die(f"{yaml}: expected name, model, tensor_parallel_size and placement for every model")
     return [dict(name=name, path=path, id="/".join(PurePosixPath(path).parts[-2:]), tp=int(tp),

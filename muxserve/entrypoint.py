@@ -2,7 +2,7 @@ import os
 import argparse
 import asyncio
 
-from muxserve.arg_utils import MuxServeArgs
+from muxserve.arg_utils import MuxServeArgs, load_model_config
 from muxserve.config import MuxServeConfig
 from muxserve.flexstore.manager import FlexStoreManager
 from muxserve.muxsched.scheduler import MuxScheduler
@@ -37,10 +37,8 @@ def power_law_workload(args: argparse.Namespace) -> str:
     import getpass
     import json
     import tempfile
-    import yaml
 
-    with open(args.model_config) as f:
-        names = [model["name"] for model in yaml.safe_load(f)["models"]]
+    names = [model["name"] for model in load_model_config(args.model_config)["models"]]
     rates = sorted([name, args.base_rate * args.rate_scale / (rank + 1)**args.alpha]
                    for rank, name in enumerate(names))
     workload = {"arrivals": [], "requests": [],

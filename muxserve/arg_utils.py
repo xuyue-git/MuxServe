@@ -1,5 +1,6 @@
 import argparse
 import dataclasses
+import tomllib
 import yaml
 import torch
 from torch.distributed.argparse_util import env
@@ -10,6 +11,14 @@ from muxserve.config import JobConfig, MuxServeConfig
 
 # bf16: BF16 checkpoints (Llama 3.x) keep their own dtype, in FlexStore and in SGLang.
 DTYPE_MAP = {"fp16": torch.float16, "bf16": torch.bfloat16}
+
+
+def load_model_config(path: str) -> dict:
+    if path.endswith(".toml"):
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    with open(path, "r") as f:
+        return yaml.safe_load(f)
 
 
 @dataclass
@@ -162,8 +171,7 @@ class MuxServeArgs:
 
     def create_muxserve_config(self) -> MuxServeConfig:
         assert self.model_config is not None, "model_config is not specified"
-        with open(self.model_config, "r") as f:
-            model_config = yaml.safe_load(f)
+        model_config = load_model_config(self.model_config)
         # overwrite max_num_seqs
         self.max_num_seqs = model_config["max_num_seqs"]
         self.overload_threshold = model_config["overload_threshold"]

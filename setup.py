@@ -175,8 +175,6 @@ setuptools.setup(
     author="MuxServe Team",
     license="Apache 2.0",
     description=("Flexible Spatial-Temporal Multiplexing for LLM Serving"),
-    long_description=read_readme(),
-    long_description_content_type="text/markdown",
     classifiers=[
         "Programming Language :: Python :: 3.8",
         "Programming Language :: Python :: 3.9",
