@@ -49,8 +49,6 @@ from muxserve.models import family_of
 
 logger = get_logger()
 
-EXECUTION_GROUP = "original-sglang"  # read by sglang_hooks.enabled()
-
 # MuxServe's longest request, prompt plus output: its workloads keep to 2048 tokens
 # (workload_utils drops longer ones) and its HTTP entry refuses longer ones (MAX_CONTEXT_TOKENS).
 # The decode CUDA graphs are captured for this context, not for the model's own limit: the
@@ -457,7 +455,7 @@ def _local_rope_caches(model) -> int:
     return count
 
 
-def flexstore_model_loader(load_config, tcp_client, model_name):
+def flexstore_model_loader(tcp_client, model_name):
     from sglang.srt.model_loader.loader import BaseModelLoader
 
     class FlexStoreModelLoader(BaseModelLoader):
@@ -514,7 +512,7 @@ def flexstore_model_loader(load_config, tcp_client, model_name):
                         f"{ropes} RoPE caches")
             return model.eval()
 
-    return FlexStoreModelLoader(load_config)
+    return FlexStoreModelLoader
 
 
 class SGLangWorker:
@@ -526,7 +524,6 @@ class SGLangWorker:
                  max_num_batched_tokens: int, decode_graphs: bool = False,
                  prefill_graphs: bool = False) -> None:
         torch.cuda.set_device(local_rank)
-        os.environ["MUXSERVE_EXECUTION_GROUP"] = EXECUTION_GROUP
         # torch.distributed.launch already serves the rendezvous store on
         # MASTER_ADDR:MASTER_PORT; SGLang joins it like the original (env://).
         os.environ["SGLANG_DISTRIBUTED_INIT_METHOD_OVERRIDE"] = "env://"
@@ -547,10 +544,9 @@ class SGLangWorker:
         from sglang.srt.layers.quantization.fp4_utils import initialize_fp4_gemm_config
         from sglang.srt.layers.quantization.fp8_utils import initialize_fp8_gemm_config
         from sglang.srt.model_executor.model_runner import ModelRunner
-        from sglang.srt.runtime_context import get_exec, publish
+        from sglang.srt.runtime_context import get_exec, get_model, publish
         from sglang.srt.server_args import ServerArgs
         from sglang.srt.utils import configure_logger
-        from muxserve.flexserver import sglang_hooks
 
         master_port = int(os.environ["MASTER_PORT"])
         tp_rank = int(os.environ["RANK"])
@@ -588,17 +584,16 @@ class SGLangWorker:
             moe_ep_size=cfg.ep_size, moe_dp_rank=None,
             moe_dp_size=cfg.moe_dp_size, gpu_id=local_rank)
 
-        sglang_hooks.set_weight_source(
-            lambda load_config: flexstore_model_loader(load_config, tcp_client,
-                                                       model_name))
         # Only the model build: SGLang's KV pool, attention backends and CUDA
         # graphs are never created by ModelRunner here (alloc_memory_pool etc.
         # are not called); KV lives in FlexStore and attention is
-        # HeadwiseAttention.
-        self.model_runner = ModelRunner(
-            model_config=model_config,
-            mem_fraction_static=cfg.mem_fraction_static, gpu_id=local_rank,
-            ps=ps, nccl_port=master_port, server_args=server_args)
+        # HeadwiseAttention. SGLang takes a loader class as the load format.
+        with get_model().override(
+                load_format=flexstore_model_loader(tcp_client, model_name)):
+            self.model_runner = ModelRunner(
+                model_config=model_config,
+                mem_fraction_static=cfg.mem_fraction_static, gpu_id=local_rank,
+                ps=ps, nccl_port=master_port, server_args=server_args)
         self.model = self.model_runner.model
         self.hf_config = model_config.hf_config
         self.vocab_size = self.hf_config.vocab_size
