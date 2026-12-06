@@ -119,6 +119,11 @@ class HeadwiseAttention:
     """MuxServe-vLLM's PagedAttention.forward, head-wise branch, as an SGLang
     attention backend (RadixAttention calls forward with SGLang's q/k/v)."""
 
+    # Qwen3-MoE asks the backend's KV pool whether RoPE may also write the K/V into it
+    # (models/utils.py enable_fused_set_kv_buffer: pool.dtype bfloat16). There is no SGLang pool
+    # here; this answer is "no", so forward() stores the K/V as for the other models.
+    token_to_kv_pool = SimpleNamespace(dtype=None)
+
     def __init__(self, key_cache: torch.Tensor, value_cache: torch.Tensor,
                  num_heads: int, num_kv_heads: int,
                  prefill: RaggedPrefill = None) -> None:
@@ -180,6 +185,12 @@ class _ForwardBatch:
         self.forward_mode = forward_mode
         self.input_metadata = input_metadata
         self.mha_return_lse = False
+        # SGLang ForwardBatch's default (no context parallelism). Qwen3-MoE's LayerCommunicator
+        # reads it (should_use_reduce_scatter); LLaMA's layers never do.
+        self.attn_cp_metadata = None
+        # SGLang ForwardBatch's default (no two-batch overlap: tbo_split_seq_index None).
+        # Qwen3-MoE's model forward (Qwen2MoeModel.forward) reads it.
+        self.can_run_tbo = False
 
 
 def _scratch_attention(attention: HeadwiseAttention, num_heads: int,

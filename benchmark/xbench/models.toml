@@ -872,3 +872,45 @@ model_id = "Qwen/Qwen3-14B"
 prompts = { kind = "random", input_tokens = 512 }
 output_tokens = 128
 sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 30B-A3B alone: serial ---
+[serving_cases.d7a39920-8154-4446-a47b-12856f225418]
+description = "MuxServe, Qwen3 30B-A3B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.d7a39920-8154-4446-a47b-12856f225418.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "Qwen/Qwen3-30B-A3B" = 100.0 }
+
+[[serving_cases.d7a39920-8154-4446-a47b-12856f225418.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 30B-A3B alone: burst ---
+[serving_cases.e774ed2c-bfb6-4873-a2f7-914152a8654a]
+description = "MuxServe, Qwen3 30B-A3B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e774ed2c-bfb6-4873-a2f7-914152a8654a.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "Qwen/Qwen3-30B-A3B" = 1000.0 }
+
+[[serving_cases.e774ed2c-bfb6-4873-a2f7-914152a8654a.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }

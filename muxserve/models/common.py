@@ -21,6 +21,7 @@ VOCAB_PADDING = 64
 
 _QKV = re.compile(r"\.(q|k|v)_proj\.(weight|bias)$")
 _GATE_UP = re.compile(r"\.(gate|up)_proj\.weight$")
+_EXPERT = re.compile(r"\.experts\.(\d+)\.(gate|up|down)_proj\.weight$")
 
 
 def kv_heads_total(hf_config) -> int:
@@ -54,6 +55,23 @@ def merged(parts: List[torch.Tensor], tp: int) -> torch.Tensor:
                       for part, n in zip(parts, rows)], dim=0)
 
 
+def experts_w13(gates: List[torch.Tensor], ups: List[torch.Tensor], tp: int) -> torch.Tensor:
+    """FusedMoE.w13_weight per rank, [experts, 2 * intermediate // tp, hidden] (gate rows of the
+    rank, then up rows; UnquantizedFusedMoEMethod, not interleaved), the ranks one after another
+    along dim 0, so FlexStore's dim-0 cut gives each rank its own."""
+    n = gates[0].shape[0] // tp
+    return torch.cat([torch.stack([torch.cat([g[rank * n:(rank + 1) * n], u[rank * n:(rank + 1) * n]])
+                                   for g, u in zip(gates, ups)]) for rank in range(tp)], dim=0)
+
+
+def experts_w2(downs: List[torch.Tensor], tp: int) -> torch.Tensor:
+    """FusedMoE.w2_weight per rank, [experts, hidden, intermediate // tp] (the rank's columns of
+    each down_proj), the ranks one after another along dim 0."""
+    n = downs[0].shape[1] // tp
+    return torch.cat([torch.stack([d[:, rank * n:(rank + 1) * n] for d in downs])
+                      for rank in range(tp)], dim=0)
+
+
 def pad_vocab(weight: torch.Tensor) -> torch.Tensor:
     """VocabParallelEmbedding / ParallelLMHead pad the vocabulary to a multiple of 64 and cut the
     padded rows over the ranks; the padded rows are zeros and their logits are cut off before the
@@ -85,6 +103,11 @@ def fuse(weights: Dict[str, torch.Tensor], job_config, model_config) -> Dict[str
         tensor = weights.pop(name)
         if not_a_parameter(name, model_config):
             continue
+        match = _EXPERT.search(name)
+        if match:
+            prefix = name[:match.start()] + ".experts."
+            groups.setdefault(prefix, {})[(match.group(2), int(match.group(1)))] = tensor
+            continue
         match = _QKV.search(name)
         if match:  # e.g. model.layers.3.self_attn.k_proj.bias -> ...self_attn.qkv_proj.bias
             target = name[:match.start()] + f".qkv_proj.{match.group(2)}"
@@ -100,7 +123,14 @@ def fuse(weights: Dict[str, torch.Tensor], job_config, model_config) -> Dict[str
         out[name] = tensor
     for target in list(groups):
         parts = groups.pop(target)
-        if ".qkv_proj." in target:
+        if target.endswith(".experts."):
+            num_experts = model_config.num_experts
+            if len(parts) != 3 * num_experts:
+                raise RuntimeError(f"{target}: {len(parts)} expert tensors, expected 3 x {num_experts}")
+            pick = lambda kind: [parts[(kind, e)] for e in range(num_experts)]
+            out[target + "w13_weight"] = experts_w13(pick("gate"), pick("up"), tp)
+            out[target + "w2_weight"] = experts_w2(pick("down"), tp)
+        elif ".qkv_proj." in target:
             if set(parts) != {"q", "k", "v"}:
                 raise RuntimeError(f"{target}: only {sorted(parts)} of q/k/v in the checkpoint")
             out[target] = qkv(parts["q"], parts["k"], parts["v"], heads, kv_heads, tp)

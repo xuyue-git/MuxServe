@@ -16,9 +16,9 @@ A model of a family listed here needs no code, only a deployment yaml; a new fam
 file, added to FAMILIES. Whether a model really works is checked per model, not per family
 (benchmark/models/README.md). The families after LLaMA share common.py.
 """
-from muxserve.models import llama, opt, qwen3
+from muxserve.models import llama, opt, qwen3, qwen3_moe
 
-FAMILIES = (llama, qwen3, opt)
+FAMILIES = (llama, qwen3, qwen3_moe, opt)
 
 
 def family_of(hf_config):
