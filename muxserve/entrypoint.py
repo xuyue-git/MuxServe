@@ -44,6 +44,8 @@ def power_law_workload(args: argparse.Namespace) -> str:
     workload = {"arrivals": [], "requests": [],
                 "info": {"alpha": args.alpha, "rate_scale": args.rate_scale,
                          "base_rate": args.base_rate, "rates": rates}}
+    if args.prompt_len is not None:  # ADBS's mean request length (MuxScheduler.init_max_num_seqs)
+        workload["info"].update(prompt_len=args.prompt_len, output_len=args.output_len)
     folder = os.path.join(tempfile.gettempdir(),
                           f"mxo-{getpass.getuser()}-load")
     os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -68,9 +70,11 @@ def main(args: argparse.Namespace):
         if args.workload_file is not None:
             raise SystemExit("Use --alpha/--rate-scale or --workload-file, "
                              "not both")
-        if min(args.alpha, args.rate_scale, args.base_rate) <= 0:
-            raise SystemExit("--alpha, --rate-scale and --base-rate must be "
-                             "positive")
+        if args.alpha < 0 or min(args.rate_scale, args.base_rate) <= 0:
+            raise SystemExit("--alpha must not be negative, --rate-scale and "
+                             "--base-rate must be positive")
+        if (args.prompt_len is None) != (args.output_len is None):
+            raise SystemExit("--prompt-len and --output-len go together")
         args.workload_file = power_law_workload(args)
     muxserve_args = MuxServeArgs.from_cli_args(args)
     muxserve_config = muxserve_args.create_muxserve_config()
@@ -103,6 +107,11 @@ if __name__ == '__main__':
                         "of --workload-file.")
     parser.add_argument("--rate-scale", type=float, default=None,
                         help="Figure 5 load point: rate scale.")
+    parser.add_argument("--prompt-len", type=int, default=None,
+                        help="with --alpha: the requests' prompt length for ADBS "
+                        "(default: ShareGPT's mean, scheduler.py)")
+    parser.add_argument("--output-len", type=int, default=None,
+                        help="with --alpha: the requests' output length for ADBS")
     parser.add_argument("--base-rate",
                         type=float,
                         default=2.0,

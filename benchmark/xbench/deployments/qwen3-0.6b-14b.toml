@@ -4,7 +4,7 @@
 num_gpus = 4
 max_num_seqs = 16
 overload_threshold = 3
-gpu_memory_utilization = 0.05061
+gpu_memory_utilization = 0.4375
 
 [workloads]
 

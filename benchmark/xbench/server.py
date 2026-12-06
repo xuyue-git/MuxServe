@@ -191,10 +191,10 @@ def gpus_needed(yaml: str) -> int:
 
 def find_point(deployment: str, alpha: float, scale: float) -> tuple:
     """(alpha, rate scale, xbench case prefix, requests). On the default deployment the point must be
-    one of the 20 Figure 5 points; on another one any positive alpha and rate scale (no case known)."""
+    one of the 20 Figure 5 points; on another one any alpha >= 0 and rate scale > 0 (no case known)."""
     if deployment != DEFAULT_DEPLOYMENT:
-        if alpha <= 0 or scale <= 0:
-            die(f"alpha {alpha:g} and rate scale {scale:g} must be positive")
+        if alpha < 0 or scale <= 0:
+            die(f"alpha {alpha:g} must not be negative and rate scale {scale:g} must be positive")
         return (alpha, scale, None, None)
     for point in POINTS:
         if abs(point[0] - alpha) < 1e-9 and abs(point[1] - scale) < 1e-9:
@@ -204,19 +204,24 @@ def find_point(deployment: str, alpha: float, scale: float) -> tuple:
 
 
 def settings_point(path: str) -> tuple:
-    """(deployment, point) from xbench's --settings file: the case's launch_settings
-    {deployment (optional, default DEFAULT_DEPLOYMENT), alpha, rate_scale}."""
+    """(deployment, point, lengths) from xbench's --settings file: the case's launch_settings
+    {deployment (optional, default DEFAULT_DEPLOYMENT), alpha, rate_scale, prompt_len and
+    output_len (optional, together: the requests' lengths for ADBS)}."""
     try:
         values = json.loads(Path(path).read_text())
-        extra = sorted(set(values) - {"deployment", "alpha", "rate_scale"})
+        extra = sorted(set(values) - {"deployment", "alpha", "rate_scale", "prompt_len", "output_len"})
         alpha, scale = float(values["alpha"]), float(values["rate_scale"])
         deployment = values.get("deployment", DEFAULT_DEPLOYMENT)
+        lengths = tuple(int(values[k]) for k in ("prompt_len", "output_len") if k in values)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         die(f"--settings {path}: launch_settings must be {{deployment (optional), alpha, rate_scale}} "
             f"({error!r})")
     if extra:
-        die(f"--settings {path}: unknown launch_settings {extra}; only deployment, alpha and rate_scale")
-    return deployment, find_point(deployment, alpha, scale)
+        die(f"--settings {path}: unknown launch_settings {extra}; only deployment, alpha, rate_scale, "
+            f"prompt_len and output_len")
+    if len(lengths) not in (0, 2) or any(n <= 0 for n in lengths):
+        die(f"--settings {path}: prompt_len and output_len go together, as positive token counts")
+    return deployment, find_point(deployment, alpha, scale), lengths
 
 
 def log_name(deployment: str, point: tuple) -> str:
@@ -455,7 +460,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                 "are for starting by hand")
         if not args.settings:
             die("--settings is missing: the case's launch_settings {deployment, alpha, rate_scale}")
-        deployment, point = settings_point(args.settings)
+        deployment, point, lengths = settings_point(args.settings)
         yaml = deployment_yaml(deployment)
         need = gpus_needed(yaml)
         port = hosted_port(args.model, yaml)
@@ -471,6 +476,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         need = gpus_needed(yaml)
         port = MANUAL_HTTP_PORT
         point = find_point(deployment, args.alpha, args.rate_scale)
+        lengths = ()
         gpus = [g.strip() for g in args.gpus.split(",") if g.strip()]
         if len(gpus) != need or not all(g.isdigit() for g in gpus):
             die(f"--gpus needs {need} GPU indices, e.g. 0,1,2,3 ({yaml}: num_gpus {need}); got {args.gpus}")
@@ -517,6 +523,8 @@ def cmd_start(args: argparse.Namespace) -> int:
                str(INTERNAL_PORTS[2]), "--mps-dir", MPS_DIR, "--schedule-approach", "adbs",
                "--max-num-batched-tokens", "2048", "--http-port", str(port),
                "--alpha", repr(point[0]), "--rate-scale", repr(point[1])]
+    if lengths:
+        command += ["--prompt-len", str(lengths[0]), "--output-len", str(lengths[1])]
     changed = {k: v for k, v in env.items() if os.environ.get(k) != v}
     removed = sorted(k for k in os.environ if k not in env)
     case = f" {point[2]}" if point[2] else ""

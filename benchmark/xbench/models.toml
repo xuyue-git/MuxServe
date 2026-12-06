@@ -85,3 +85,790 @@ model_id = "facebook/opt-1.3b"
 prompts = { kind = "random", input_tokens = { kind = "lognormal", median_fraction = 0.125, sigma = 1.0 } }
 output_tokens = { kind = "lognormal", median_fraction = 0.03125, sigma = 1.0, max_output_input_ratio = 2.0 }
 sampling = { temperature = 0.0, ignore_eos = true }
+
+# === Best performance of each model alone, then mixed (2026-12-04) ==================================
+# Fixed lengths: random 512-token prompts, 128 output tokens (ignore_eos), so every model and
+# every case gets the same requests' shape (CrossPool's 4:1 input:output; within the 2048-token cap).
+# Two cases per model alone (its deployments/<name>.toml, KV pool by the paper's rule):
+#   serial: one request at a time (max_inflight 1), about 32 requests: the lowest latency;
+#   burst:  about 1000 requests within 1 s, at most 512 in flight: the highest throughput.
+# Mixed: burst only, about 1000 requests per model. alpha 0 gives ADBS the same rate for every
+# model (they get the same number of requests); prompt_len / output_len give it the requests'
+# real length (the paper's workloads give it theirs; without them it assumes ShareGPT's 416).
+
+# --- OPT 125M alone: serial ---
+[serving_cases.5c8ec294-7d0f-4c9d-a4a5-b8da7fd4405e]
+description = "MuxServe, OPT 125M alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.5c8ec294-7d0f-4c9d-a4a5-b8da7fd4405e.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-125m" = 100.0 }
+
+[[serving_cases.5c8ec294-7d0f-4c9d-a4a5-b8da7fd4405e.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 125M alone: burst ---
+[serving_cases.920b8563-a62c-4431-81a4-73e431515bb8]
+description = "MuxServe, OPT 125M alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.920b8563-a62c-4431-81a4-73e431515bb8.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-125m" = 1000.0 }
+
+[[serving_cases.920b8563-a62c-4431-81a4-73e431515bb8.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 350M alone: serial ---
+[serving_cases.35b3b7a9-ab04-4875-aca8-7272897c859e]
+description = "MuxServe, OPT 350M alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.35b3b7a9-ab04-4875-aca8-7272897c859e.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-350m" = 100.0 }
+
+[[serving_cases.35b3b7a9-ab04-4875-aca8-7272897c859e.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 350M alone: burst ---
+[serving_cases.f76b0e10-6599-4a71-9521-f3e74d724996]
+description = "MuxServe, OPT 350M alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.f76b0e10-6599-4a71-9521-f3e74d724996.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-350m" = 1000.0 }
+
+[[serving_cases.f76b0e10-6599-4a71-9521-f3e74d724996.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 0.6B alone: serial ---
+[serving_cases.8f25e360-a1fd-4ce7-96e3-ede0b74010b9]
+description = "MuxServe, Qwen3 0.6B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.8f25e360-a1fd-4ce7-96e3-ede0b74010b9.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "Qwen/Qwen3-0.6B" = 100.0 }
+
+[[serving_cases.8f25e360-a1fd-4ce7-96e3-ede0b74010b9.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 0.6B alone: burst ---
+[serving_cases.99ed63be-2adb-40e6-8607-d6b7bfa9d118]
+description = "MuxServe, Qwen3 0.6B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.99ed63be-2adb-40e6-8607-d6b7bfa9d118.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "Qwen/Qwen3-0.6B" = 1000.0 }
+
+[[serving_cases.99ed63be-2adb-40e6-8607-d6b7bfa9d118.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.2 1B alone: serial ---
+[serving_cases.2050b02a-208a-47df-bd43-556a606e50b6]
+description = "MuxServe, Llama 3.2 1B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.2050b02a-208a-47df-bd43-556a606e50b6.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "LLM-Research/Llama-3.2-1B" = 100.0 }
+
+[[serving_cases.2050b02a-208a-47df-bd43-556a606e50b6.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.2 1B alone: burst ---
+[serving_cases.51650f72-79b8-40a8-8a00-07150838aeb3]
+description = "MuxServe, Llama 3.2 1B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.51650f72-79b8-40a8-8a00-07150838aeb3.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "LLM-Research/Llama-3.2-1B" = 1000.0 }
+
+[[serving_cases.51650f72-79b8-40a8-8a00-07150838aeb3.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 1.3B alone: serial ---
+[serving_cases.de732371-683f-4040-bf00-90026c0bdb7f]
+description = "MuxServe, OPT 1.3B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.de732371-683f-4040-bf00-90026c0bdb7f.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-1.3b" = 100.0 }
+
+[[serving_cases.de732371-683f-4040-bf00-90026c0bdb7f.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 1.3B alone: burst ---
+[serving_cases.fefed4c6-8986-4674-970e-0f690f0046c9]
+description = "MuxServe, OPT 1.3B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fefed4c6-8986-4674-970e-0f690f0046c9.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-1.3b" = 1000.0 }
+
+[[serving_cases.fefed4c6-8986-4674-970e-0f690f0046c9.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 6.7B alone: serial ---
+[serving_cases.a1b7f1eb-270d-43c9-9563-7680a1ab0661]
+description = "MuxServe, OPT 6.7B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.a1b7f1eb-270d-43c9-9563-7680a1ab0661.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-6.7b" = 100.0 }
+
+[[serving_cases.a1b7f1eb-270d-43c9-9563-7680a1ab0661.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 6.7B alone: burst ---
+[serving_cases.b4d33397-6d02-4248-8b68-162b93f75703]
+description = "MuxServe, OPT 6.7B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b4d33397-6d02-4248-8b68-162b93f75703.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-6.7b" = 1000.0 }
+
+[[serving_cases.b4d33397-6d02-4248-8b68-162b93f75703.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 7B alone: serial ---
+[serving_cases.debbb5bb-e3d5-498d-be8c-79e2c10ffeaf]
+description = "MuxServe, LLaMA 7B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.debbb5bb-e3d5-498d-be8c-79e2c10ffeaf.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "huggyllama/llama-7b" = 100.0 }
+
+[[serving_cases.debbb5bb-e3d5-498d-be8c-79e2c10ffeaf.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 7B alone: burst ---
+[serving_cases.545b4e80-9eb0-4409-a14a-529a0af32377]
+description = "MuxServe, LLaMA 7B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.545b4e80-9eb0-4409-a14a-529a0af32377.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "huggyllama/llama-7b" = 1000.0 }
+
+[[serving_cases.545b4e80-9eb0-4409-a14a-529a0af32377.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 2 7B alone: serial ---
+[serving_cases.1b824842-b82d-4210-a28d-acedf27217e6]
+description = "MuxServe, Llama 2 7B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.1b824842-b82d-4210-a28d-acedf27217e6.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "meta-llama/Llama-2-7b-hf" = 100.0 }
+
+[[serving_cases.1b824842-b82d-4210-a28d-acedf27217e6.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 2 7B alone: burst ---
+[serving_cases.f749bb72-11f4-4374-aadb-8b1005d79c3f]
+description = "MuxServe, Llama 2 7B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.f749bb72-11f4-4374-aadb-8b1005d79c3f.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "meta-llama/Llama-2-7b-hf" = 1000.0 }
+
+[[serving_cases.f749bb72-11f4-4374-aadb-8b1005d79c3f.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.1 8B alone: serial ---
+[serving_cases.e40d30fa-4356-4082-af72-8aee14a4c1f5]
+description = "MuxServe, Llama 3.1 8B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.e40d30fa-4356-4082-af72-8aee14a4c1f5.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 100.0 }
+
+[[serving_cases.e40d30fa-4356-4082-af72-8aee14a4c1f5.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.1 8B alone: burst ---
+[serving_cases.69b5739c-de5c-44aa-be71-59985f13c372]
+description = "MuxServe, Llama 3.1 8B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.69b5739c-de5c-44aa-be71-59985f13c372.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 1000.0 }
+
+[[serving_cases.69b5739c-de5c-44aa-be71-59985f13c372.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 13B alone: serial ---
+[serving_cases.eb3c3eb6-80ac-405a-8c34-6aa13bb4c2fa]
+description = "MuxServe, OPT 13B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.eb3c3eb6-80ac-405a-8c34-6aa13bb4c2fa.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-13b" = 100.0 }
+
+[[serving_cases.eb3c3eb6-80ac-405a-8c34-6aa13bb4c2fa.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 13B alone: burst ---
+[serving_cases.40d352c3-b173-4a8c-91b9-2f9f812a04ae]
+description = "MuxServe, OPT 13B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.40d352c3-b173-4a8c-91b9-2f9f812a04ae.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-13b" = 1000.0 }
+
+[[serving_cases.40d352c3-b173-4a8c-91b9-2f9f812a04ae.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 13B alone: serial ---
+[serving_cases.eb440975-7925-467c-a24a-364cd22da25f]
+description = "MuxServe, LLaMA 13B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.eb440975-7925-467c-a24a-364cd22da25f.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "huggyllama/llama-13b" = 100.0 }
+
+[[serving_cases.eb440975-7925-467c-a24a-364cd22da25f.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 13B alone: burst ---
+[serving_cases.90715a9a-89f8-4043-a76e-67efed89a095]
+description = "MuxServe, LLaMA 13B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.90715a9a-89f8-4043-a76e-67efed89a095.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "huggyllama/llama-13b" = 1000.0 }
+
+[[serving_cases.90715a9a-89f8-4043-a76e-67efed89a095.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 2 13B alone: serial ---
+[serving_cases.baf81e62-5db1-4146-aacd-1257c3ae3fb7]
+description = "MuxServe, Llama 2 13B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.baf81e62-5db1-4146-aacd-1257c3ae3fb7.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "meta-llama/Llama-2-13b-hf" = 100.0 }
+
+[[serving_cases.baf81e62-5db1-4146-aacd-1257c3ae3fb7.targets]]
+model_id = "meta-llama/Llama-2-13b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 2 13B alone: burst ---
+[serving_cases.9e1ceabb-823a-4016-b2ce-259c0be4258d]
+description = "MuxServe, Llama 2 13B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9e1ceabb-823a-4016-b2ce-259c0be4258d.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "meta-llama/Llama-2-13b-hf" = 1000.0 }
+
+[[serving_cases.9e1ceabb-823a-4016-b2ce-259c0be4258d.targets]]
+model_id = "meta-llama/Llama-2-13b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 14B alone: serial ---
+[serving_cases.a098e5e9-9486-4f20-a2b1-a4eae547579e]
+description = "MuxServe, Qwen3 14B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.a098e5e9-9486-4f20-a2b1-a4eae547579e.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "Qwen/Qwen3-14B" = 100.0 }
+
+[[serving_cases.a098e5e9-9486-4f20-a2b1-a4eae547579e.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 14B alone: burst ---
+[serving_cases.eec71f04-9dee-4438-9004-9c7d8e46ebf3]
+description = "MuxServe, Qwen3 14B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.eec71f04-9dee-4438-9004-9c7d8e46ebf3.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "Qwen/Qwen3-14B" = 1000.0 }
+
+[[serving_cases.eec71f04-9dee-4438-9004-9c7d8e46ebf3.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 30B alone: serial ---
+[serving_cases.5a66aeea-9b05-4494-ab49-baa1fedd4980]
+description = "MuxServe, OPT 30B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.5a66aeea-9b05-4494-ab49-baa1fedd4980.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "facebook/opt-30b" = 100.0 }
+
+[[serving_cases.5a66aeea-9b05-4494-ab49-baa1fedd4980.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 30B alone: burst ---
+[serving_cases.05aa3ab4-47e2-465b-860f-2a8b73aba6c4]
+description = "MuxServe, OPT 30B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.05aa3ab4-47e2-465b-860f-2a8b73aba6c4.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-30b" = 1000.0 }
+
+[[serving_cases.05aa3ab4-47e2-465b-860f-2a8b73aba6c4.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 30B alone: serial ---
+[serving_cases.5347e0df-4098-4964-a94f-7316b25eaa28]
+description = "MuxServe, LLaMA 30B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.5347e0df-4098-4964-a94f-7316b25eaa28.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "huggyllama/llama-30b" = 100.0 }
+
+[[serving_cases.5347e0df-4098-4964-a94f-7316b25eaa28.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 30B alone: burst ---
+[serving_cases.a6ab8ca6-0a33-42eb-877c-fdf087d9d510]
+description = "MuxServe, LLaMA 30B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a6ab8ca6-0a33-42eb-877c-fdf087d9d510.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "huggyllama/llama-30b" = 1000.0 }
+
+[[serving_cases.a6ab8ca6-0a33-42eb-877c-fdf087d9d510.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- OPT 125M + 350M + 1.3B together: burst ---
+[serving_cases.cf2472da-742c-4b24-9d6f-c3d69065ab33]
+description = "MuxServe, OPT 125M + 350M + 1.3B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-350m-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.cf2472da-742c-4b24-9d6f-c3d69065ab33.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "facebook/opt-125m" = 1000.0, "facebook/opt-350m" = 1000.0, "facebook/opt-1.3b" = 1000.0 }
+
+[[serving_cases.cf2472da-742c-4b24-9d6f-c3d69065ab33.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.cf2472da-742c-4b24-9d6f-c3d69065ab33.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.cf2472da-742c-4b24-9d6f-c3d69065ab33.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 2 7B + 13B together: burst ---
+[serving_cases.b32f06cb-47eb-445f-84b8-ac6b0d476629]
+description = "MuxServe, Llama 2 7B + 13B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b32f06cb-47eb-445f-84b8-ac6b0d476629.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "meta-llama/Llama-2-7b-hf" = 1000.0, "meta-llama/Llama-2-13b-hf" = 1000.0 }
+
+[[serving_cases.b32f06cb-47eb-445f-84b8-ac6b0d476629.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.b32f06cb-47eb-445f-84b8-ac6b0d476629.targets]]
+model_id = "meta-llama/Llama-2-13b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3 0.6B + 14B together: burst ---
+[serving_cases.a7031778-34af-4bca-a8c7-a6fbf0f94679]
+description = "MuxServe, Qwen3 0.6B + 14B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-14b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a7031778-34af-4bca-a8c7-a6fbf0f94679.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "Qwen/Qwen3-0.6B" = 1000.0, "Qwen/Qwen3-14B" = 1000.0 }
+
+[[serving_cases.a7031778-34af-4bca-a8c7-a6fbf0f94679.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.a7031778-34af-4bca-a8c7-a6fbf0f94679.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLaMA 7B + Llama 2 7B + OPT 6.7B together: burst ---
+[serving_cases.8de9f256-bd07-40b6-b4d7-be4e256665ff]
+description = "MuxServe, LLaMA 7B + Llama 2 7B + OPT 6.7B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-llama2-7b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.8de9f256-bd07-40b6-b4d7-be4e256665ff.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "huggyllama/llama-7b" = 1000.0, "meta-llama/Llama-2-7b-hf" = 1000.0, "facebook/opt-6.7b" = 1000.0 }
+
+[[serving_cases.8de9f256-bd07-40b6-b4d7-be4e256665ff.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.8de9f256-bd07-40b6-b4d7-be4e256665ff.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.8de9f256-bd07-40b6-b4d7-be4e256665ff.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.1 8B + Qwen3 14B together: burst ---
+[serving_cases.c8eade0c-d427-4d8a-80f5-9227d71c2325]
+description = "MuxServe, Llama 3.1 8B + Qwen3 14B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b-qwen3-14b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c8eade0c-d427-4d8a-80f5-9227d71c2325.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 1000.0, "Qwen/Qwen3-14B" = 1000.0 }
+
+[[serving_cases.c8eade0c-d427-4d8a-80f5-9227d71c2325.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.c8eade0c-d427-4d8a-80f5-9227d71c2325.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
