@@ -14,5 +14,5 @@ model = "/storage/crosspool-models/LLM-Research/Llama-3.2-1B"
 tensor_parallel_size = 4
 pipeline_parallel_size = 1
 placement = [[0, 1, 2, 3]]
-mps_percentage = [100, 40]
+mps_percentage = [100, 90]
 model_dtype = "bf16"
