@@ -1,0 +1,20 @@
+# gpt-oss 20B alone on 4 GPUs (deployment = "gpt-oss-20b"). Same MuxServe settings as the other
+# one-model deployments: TP4 on GPUs 0-3, MPS 100 / 90, max_num_seqs 16, the KV fraction by the
+# paper's rule (40 - 40 / 4 - 0.8 x 2 - 6) / 40. 64 query heads, 8 KV heads (2 per GPU), 64-dim
+# heads, every second layer a 128-token sliding window; 32 experts per layer, stored in MXFP4, the
+# rest BF16.
+num_gpus = 4
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.56
+
+[workloads]
+
+[[models]]
+name = "gpt-oss-20b"
+model = "/storage/crosspool-models/openai/gpt-oss-20b"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

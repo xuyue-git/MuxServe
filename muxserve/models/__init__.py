@@ -16,9 +16,9 @@ A model of a family listed here needs no code, only a deployment yaml; a new fam
 file, added to FAMILIES. Whether a model really works is checked per model, not per family
 (benchmark/models/README.md). The families after LLaMA share common.py.
 """
-from muxserve.models import llama, opt, qwen3, qwen3_moe
+from muxserve.models import gemma4, gpt_oss, llama, opt, qwen3, qwen3_5, qwen3_moe
 
-FAMILIES = (llama, qwen3, qwen3_moe, opt)
+FAMILIES = (llama, qwen3, qwen3_moe, opt, gpt_oss, qwen3_5, gemma4)
 
 
 def family_of(hf_config):
@@ -39,13 +39,15 @@ def kv_heads_per_rank(hf_config, tensor_parallel_size: int) -> int:
     total = getattr(hf_config, "num_key_value_heads", None)
     if total is None:
         total = hf_config.num_attention_heads
-    if total % tensor_parallel_size:
+    if total % tensor_parallel_size and tensor_parallel_size % total:
         raise RuntimeError(f"{total} KV heads do not split over TP {tensor_parallel_size}")
-    return total // tensor_parallel_size
+    # Fewer KV heads than ranks (Gemma 4 E2B): one copy per rank, as common.qkv splits them.
+    return max(total // tensor_parallel_size, 1)
 
 
 def head_dim(hf_config) -> int:
     """The attention head size: config.json `head_dim`, else hidden_size // num_attention_heads
     (128 for the original's LLaMA models, 64 for Llama 3.2 1B, 128 for Qwen3-0.6B whose
     hidden_size // heads is 64)."""
-    return getattr(hf_config, "head_dim", None) or hf_config.hidden_size // hf_config.num_attention_heads
+    size = getattr(hf_config, "head_dim", None) or hf_config.hidden_size // hf_config.num_attention_heads
+    return max(size, getattr(hf_config, "global_head_dim", None) or 0)

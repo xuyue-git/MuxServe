@@ -178,6 +178,9 @@ def hf_model_weights_iterator(
             with safe_open(st_file, framework="pt") as f:
                 for name in f.keys():
                     param = f.get_slice(name)
+                    if not param.get_shape():  # 0-dim (Gemma 4 E2B's audio tower): no slicing
+                        yield name, f.get_tensor(name)
+                        continue
                     yield name, convert_pyslice_to_tensor(
                         param)  # TODO: figure it out
     else:

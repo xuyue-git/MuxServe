@@ -32,6 +32,10 @@ def replace_numbers_with_value(s: str, replacement_value: int):
     return result
 
 
+# Linear-attention state slots per model (requests between their prefill and their end).
+STATE_SLOTS = 1024
+
+
 def grasp_num(s: str):
     regex_pattern = r'\d+'
     result = re.findall(regex_pattern, s)
@@ -73,12 +77,17 @@ class WeightStorage:
         post_process_weights = family.POST_PROCESS_WEIGHTS
         # pipeline_partition to save the num of hidden layer of every pipeline stage
         pipeline_partition: List[int] = pipeline_split(
-            model_config.num_hidden_layers, pp_size)
+            model_config.get_text_config().num_hidden_layers, pp_size)
+        # Weights kept in another dtype than the model's: integer tensors (gpt-oss's MXFP4 experts)
+        # as stored, and the family's FP32 weights (Qwen3.5's A_log) in FP32, as SGLang holds them.
+        fp32_weights = getattr(family, "FP32_WEIGHTS", ())
 
         logger.info(f"### Begin to place weights on GPUs ...")
         torch.cuda.synchronize()
         t1 = time.perf_counter()
         for name, val in reshaped_weights.items():
+            dtype = (val.dtype if not val.is_floating_point() else torch.float32
+                     if any(p in name for p in fp32_weights) else self.dtype)
             is_column_parallel = False
             for p in col_split:
                 if p in name:
@@ -119,7 +128,7 @@ class WeightStorage:
                         weight = val[tp_rank * shard_size:(tp_rank + 1) *
                                      shard_size]
                         self.data[dev_idx][mapped_name] = weight.to(
-                            f"cuda:{local_rank}", dtype=self.dtype)
+                            f"cuda:{local_rank}", dtype=dtype)
 
                     is_column_parallel = True
                     break
@@ -152,7 +161,7 @@ class WeightStorage:
                         weight = val[:, tp_rank * shard_size:(tp_rank + 1) *
                                      shard_size]
                         self.data[dev_idx][mapped_name] = weight.to(
-                            f"cuda:{local_rank}", dtype=self.dtype)
+                            f"cuda:{local_rank}", dtype=dtype)
                     is_row_parallel = True
                     break
             if is_row_parallel:
@@ -172,7 +181,7 @@ class WeightStorage:
                         continue
 
                 self.data[dev_idx][name] = val.to(f"cuda:{local_rank}",
-                                                  dtype=self.dtype)
+                                                  dtype=dtype)
         torch.cuda.synchronize()
         t2 = time.perf_counter()
         logger.info(f"### Cost of data transfer(cpu->gpu): {t2-t1:.3f} s")
@@ -266,6 +275,25 @@ class FlexStoreManager:
         self.models_weights: Dict[str, WeightStorage] = self.load_models()
         self.memory_stats("After loading models")
 
+        # The recurrent state of linear-attention layers (Qwen3.5): one slot per request, shared by
+        # the model's prefill and decode processes like its KV blocks. Its memory is taken from the
+        # KV pool's share (get_num_gpu_blocks); models without such layers have none.
+        self.state_shapes: Dict[str, List[Tuple[Tuple[int, ...], torch.dtype]]] = {}
+        for job_config in self.config.job_configs:
+            model_config = AutoConfig.from_pretrained(job_config.model)
+            shapes = getattr(family_of(model_config), "state_shapes", None)
+            if shapes is not None:
+                self.state_shapes[job_config.name] = shapes(
+                    model_config.get_text_config(), job_config.tensor_parallel_size)
+        self.state_bytes = sum(
+            STATE_SLOTS * math.prod(shape) * get_dtype_size(dtype)
+            for shapes in self.state_shapes.values() for shape, dtype in shapes)
+        self.state_pools = self.allocate_state_pools()
+        self.state_slot_of: Dict[str, Dict[int, int]] = {
+            name: {} for name in self.state_shapes}
+        self.free_state_slots: Dict[str, List[int]] = {
+            name: list(range(STATE_SLOTS)) for name in self.state_shapes}
+
         # The physical cache blocks for all the models
         self.gpu_cache: Dict[int, KVCache] = self.allocate_gpu_cache()
 
@@ -282,7 +310,7 @@ class FlexStoreManager:
         self.model_occupy_info: Dict[str, int] = {}
         for job_config in self.config.job_configs:
             model_name = job_config.name
-            model_config = AutoConfig.from_pretrained(job_config.model)
+            model_config = AutoConfig.from_pretrained(job_config.model).get_text_config()
             tensor_parallel_size = job_config.tensor_parallel_size
             # KV heads, as the runtime's batch scheduler counts the blocks (was
             # num_attention_heads, the same for MHA models).
@@ -332,7 +360,7 @@ class FlexStoreManager:
         '''
         formats = {}
         for job_config in self.config.job_configs:
-            model_config = AutoConfig.from_pretrained(job_config.model)
+            model_config = AutoConfig.from_pretrained(job_config.model).get_text_config()
             formats[job_config.name] = (head_dim(model_config),
                                         job_config.model_dtype)
         if len(set(formats.values())) != 1:
@@ -345,7 +373,7 @@ class FlexStoreManager:
         # TODO: compute
         total_mem_each_gpu = get_gpu_memory()  # get info from gpu0
         # FIXME: set gpu_memory_utilization in shell script manually
-        avaliable_mem_each_gpu = self.config.gpu_memory_utilization * total_mem_each_gpu
+        avaliable_mem_each_gpu = self.config.gpu_memory_utilization * total_mem_each_gpu - self.state_bytes
         avaliable_mem_each_gpu = round(avaliable_mem_each_gpu) - 1
 
         block_mem = 2 * (np.prod(self.get_key_block_shape()) +
@@ -397,6 +425,24 @@ class FlexStoreManager:
 
         return gpu_cache
 
+    def allocate_state_pools(self) -> Dict[str, Dict[int, List[torch.Tensor]]]:
+        '''
+        return: {model_name: {device_id: [state of each kind, [layers, STATE_SLOTS, *shape]]}}
+        '''
+        pools: Dict[str, Dict[int, List[torch.Tensor]]] = {}
+        for name, shapes in self.state_shapes.items():
+            pools[name] = {}
+            for dev_id in self.rank_to_dev[name]:
+                if dev_id < self.rank_start or dev_id >= self.rank_end:
+                    continue
+                pools[name][dev_id] = [
+                    torch.zeros((shape[0], STATE_SLOTS, *shape[1:]), dtype=dtype,
+                                device=f"cuda:{dev_id - self.rank_start}")
+                    for shape, dtype in shapes]
+            logger.info(f"Allocate {STATE_SLOTS} linear-attention state slots for {name}: "
+                        f"{[tuple(t.shape) for t in next(iter(pools[name].values()))]}")
+        return pools
+
     def init_cache_view(self) -> Dict[str, KVStorage]:
         job_configs = self.config.job_configs
         cache_view: Dict[str, KVStorage] = {}
@@ -419,7 +465,7 @@ class FlexStoreManager:
         model_group_size = []
         model_placement = []
         for job_config in job_configs:
-            model_config = AutoConfig.from_pretrained(job_config.model)
+            model_config = AutoConfig.from_pretrained(job_config.model).get_text_config()
             tensor_parallel_size = job_config.tensor_parallel_size
             num_heads = kv_heads_per_rank(model_config, tensor_parallel_size)
             partition = pipeline_split(
@@ -594,6 +640,8 @@ class FlexStoreManager:
                 "weight",
                 "cache_init",
                 "cache_alloc",
+                "state_init",
+                "state_slots",
                 "start_warmup",
                 "warmup_ready",
                 "blocktable_load",
@@ -691,6 +739,21 @@ class FlexStoreManager:
                 rank, model_name = req_args
                 dev_id = self.rank_to_dev[model_name][rank]
                 ret = self.gpu_cache_matedata[dev_id]
+            elif req_type == "state_init":
+                logger.info(f"Receive {req_type}, {req_args}")
+                rank, model_name = req_args
+                dev_id = self.rank_to_dev[model_name][rank]
+                ret = [get_tensor_metadata(t) for t in self.state_pools[model_name][dev_id]]
+            elif req_type == "state_slots":
+                model_name, request_ids = req_args
+                slot_of = self.state_slot_of[model_name]
+                for req_id in request_ids:
+                    if req_id not in slot_of:
+                        if not self.free_state_slots[model_name]:
+                            raise RuntimeError(f"{model_name}: all {STATE_SLOTS} linear-attention "
+                                               "state slots are in use")
+                        slot_of[req_id] = self.free_state_slots[model_name].pop()
+                ret = [slot_of[req_id] for req_id in request_ids]
             elif req_type == "lock_init":
                 logger.info(f"Receive {req_type}, {req_args}")
                 rank, model_name, mps_percentage = req_args
@@ -715,6 +778,10 @@ class FlexStoreManager:
                 model_name, finished_request_ids = req_args
                 num_freed_blocks = self.block_manager.free_batch(
                     finished_request_ids)
+                slot_of = self.state_slot_of.get(model_name, {})
+                for req_id in finished_request_ids:
+                    if req_id in slot_of:
+                        self.free_state_slots[model_name].append(slot_of.pop(req_id))
                 self.model_occupy_info[model_name] -= num_freed_blocks
                 ret = None
             elif req_type == "log_stats":

@@ -35,16 +35,21 @@ def qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, num_heads: int, num_k
     then its V heads."""
     if num_heads % tp:
         raise RuntimeError(f"{num_heads} query heads do not split over TP {tp}")
-    if num_kv_heads % tp:
+    if num_kv_heads % tp and tp % num_kv_heads:
         raise RuntimeError(f"{num_kv_heads} KV heads do not split over TP {tp}")
     head_dim = k.shape[0] // num_kv_heads
-    q_rows = num_heads // tp * head_dim
-    kv_rows = num_kv_heads // tp * head_dim
+    # The query rows split evenly (Qwen3.5's q_proj also holds each head's output gate).
+    q_rows = q.shape[0] // tp
+    # Fewer KV heads than ranks (Gemma 4's full-attention layers): each rank holds a copy of
+    # KV head rank // (TP // KV heads), as QKVParallelLinear does.
+    kv_rows = max(num_kv_heads // tp, 1) * head_dim
+    replicas = max(tp // num_kv_heads, 1)
     parts = []
     for rank in range(tp):
+        kv_start = rank // replicas * kv_rows
         parts += [q[rank * q_rows:(rank + 1) * q_rows],
-                  k[rank * kv_rows:(rank + 1) * kv_rows],
-                  v[rank * kv_rows:(rank + 1) * kv_rows]]
+                  k[kv_start:kv_start + kv_rows],
+                  v[kv_start:kv_start + kv_rows]]
     return torch.cat(parts, dim=0)
 
 

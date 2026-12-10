@@ -59,6 +59,10 @@ def _get_max_len(hf_config) -> int:
         rope_scaling = None
     if rope_scaling is not None:
         assert "factor" in rope_scaling
+        if rope_scaling.get("rope_type", rope_scaling.get("type")) == "yarn":
+            # YaRN (gpt-oss): later vLLM scales the original length (4096 x 32 = 131072, SGLang's
+            # context length), not max_position_embeddings, which is already the scaled one.
+            return int(rope_scaling["original_max_position_embeddings"] * rope_scaling["factor"])
         derived_max_model_len *= rope_scaling["factor"]
     return derived_max_model_len
 
@@ -93,7 +97,8 @@ class SGLangRuntime:
         self.model_id = model_id
         self.model_name = model_name
         self.is_prefill = is_prefill
-        self.hf_config = AutoConfig.from_pretrained(model)
+        # The language model's config (a multimodal checkpoint keeps it in text_config).
+        self.hf_config = AutoConfig.from_pretrained(model).get_text_config()
         self.scheduler_config = SimpleNamespace(
             max_num_seqs=max_num_seqs,
             max_num_batched_tokens=max_num_batched_tokens)
@@ -179,7 +184,13 @@ class SGLangRuntime:
         assert value_blocks.is_cuda
         self.gpu_cache = (key_blocks, value_blocks)
         self.num_gpu_blocks = key_blocks.shape[0]
-        self.workers[0].set_cache(key_blocks, value_blocks)
+        states = None
+        if self.workers[0].linear_layer_ids:
+            # Qwen3.5's linear-attention state, which FlexStore keeps like the KV blocks.
+            self.tcp_client.send_pyobj(["state_init", [rank, self.model_name]])
+            states = [rebuild_cuda_tensor(torch.Tensor, **meta)
+                      for meta in self.tcp_client.recv_pyobj()]
+        self.workers[0].set_cache(key_blocks, value_blocks, states)
         logger.info(f"# GPU blocks: {self.num_gpu_blocks} from FlexStore")
 
     def pipeline_step(
@@ -207,6 +218,13 @@ class SGLangRuntime:
         else:
             batch = self.gather_input()
             input_tensor, input_positions, input_metadata, batch_reqs = batch
+
+        if self.workers[0].linear_layer_ids:
+            # Each request's linear-attention state slot (FlexStore hands one out at its prompt).
+            self.tcp_client.send_pyobj(
+                ["state_slots", [self.model_name, [req_id for req_id, _ in batch_reqs]]])
+            input_metadata.state_slots = torch.tensor(self.tcp_client.recv_pyobj(),
+                                                      dtype=torch.int32, device="cuda")
 
         output_tensor = self.workers[0].pure_forward(
             input_tensor=input_tensor,

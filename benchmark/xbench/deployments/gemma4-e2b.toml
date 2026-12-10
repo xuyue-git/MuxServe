@@ -1,0 +1,22 @@
+# Gemma 4 E2B (instruction tuned) alone on 1 GPU (deployment = "gemma4-e2b"): its one KV head
+# does not split over more GPUs, so TP1 on GPU 0. MPS 100 / 90, max_num_seqs 16 as in the other
+# one-model deployments; the KV fraction by the paper's rule with the checkpoint's real size
+# (9.6 GB, not 2B x 2: per-layer embeddings, vision and audio towers) and 8 GB for the two processes
+# (6 was too little for gemma4-12b, 12-10): (40 - 10 - 0.8 x 2 - 8) / 40.
+# BF16. A multimodal checkpoint (Gemma4ForConditionalGeneration, the text model under text_config):
+# 35 layers, 8 query heads, 1 KV head, 256-dim heads (512 in the full-attention layers).
+num_gpus = 1
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.51
+
+[workloads]
+
+[[models]]
+name = "gemma4-e2b"
+model = "/storage/crosspool-models/google/gemma-4-E2B-it"
+tensor_parallel_size = 1
+pipeline_parallel_size = 1
+placement = [[0]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

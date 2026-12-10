@@ -19,7 +19,8 @@ from muxserve.config import MuxServeConfig
 from muxserve.constants import (SM_HOLD_NAME_FMT, ADD_REQ_NAME_FMT,
                               RET_REQ_NAME_FMT, PREEMPT_REQ_NAME_FMT)
 from muxserve.flexserver.partition import pipeline_split
-from muxserve.models import kv_heads_per_rank
+from muxserve.flexstore.manager import STATE_SLOTS
+from muxserve.models import family_of, kv_heads_per_rank
 from muxserve.muxsched.launcher import launch_flexserver_process
 from muxserve.muxsched.resource import SMResource, SMPart
 from muxserve.muxsched.workload_utils import get_workload, Workload, Request
@@ -104,6 +105,7 @@ class MuxScheduler:
         self.wait_for_cache: Dict[str, bool] = {}
         self.prefill_cannot_schedule: Dict[str, bool] = {}
         self.max_num_seqs: Dict[str, int] = {}
+        self.max_state_seqs: Dict[str, int] = {}
         self.hist_num_seqs: Dict[str, List[int]] = {}
 
         self.shm_size = 6
@@ -240,7 +242,8 @@ class MuxScheduler:
 
         for job_config in self.muxserve_config.job_configs:
             model_name = job_config.name
-            model_config = AutoConfig.from_pretrained(job_config.model)
+            hf_config = AutoConfig.from_pretrained(job_config.model)
+            model_config = hf_config.get_text_config()
             tensor_parallel_size = job_config.tensor_parallel_size
             # KV heads, as FlexStore allocates the blocks (was num_attention_heads, the same
             # for MHA models).
@@ -251,6 +254,10 @@ class MuxScheduler:
             num_hidden_layers = max(partition)
             self.model_to_blocks_per_token[
                 model_name] = num_heads * num_hidden_layers
+            # A model with linear-attention state (Qwen3.5) runs at most half as many requests
+            # as FlexStore has state slots: a finished request returns its slot after its result.
+            if getattr(family_of(hf_config), "state_shapes", None) is not None:
+                self.max_state_seqs[model_name] = STATE_SLOTS // 2
 
         logger.info(f"MuxScheduler finished serving models.")
         logger.info(f"Model Config:")
@@ -681,7 +688,7 @@ class MuxScheduler:
             return False
 
         num_curr_seqs = len(self.executing[model]) + len(self.running[model])
-        if num_curr_seqs >= self.max_num_seqs[model]:
+        if num_curr_seqs >= min(self.max_num_seqs[model], self.max_state_seqs.get(model, np.inf)):
             return False
 
         return True
@@ -701,7 +708,7 @@ class MuxScheduler:
                     self.muxserve_config.max_num_batched_tokens):
                 break
 
-            if num_curr_seqs + 1 > self.max_num_seqs[model]:
+            if num_curr_seqs + 1 > min(self.max_num_seqs[model], self.max_state_seqs.get(model, np.inf)):
                 break
 
             request = waiting_queue.pop(0)

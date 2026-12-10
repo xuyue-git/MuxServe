@@ -1,0 +1,20 @@
+# Qwen3.5 9B alone on 4 GPUs (deployment = "qwen3.5-9b"). Same MuxServe settings as the other
+# one-model deployments: TP4 on GPUs 0-3, MPS 100 / 90, max_num_seqs 16, the KV fraction by the
+# paper's rule (40 - 18 / 4 - 0.8 x 2 - 6) / 40. BF16. A vision-language checkpoint
+# (Qwen3_5ForConditionalGeneration, the text model under text_config): 32 layers, 24 of them linear
+# attention and 8 full attention (16 query heads, 4 KV heads, 1 per GPU, 256-dim heads).
+num_gpus = 4
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.6975
+
+[workloads]
+
+[[models]]
+name = "qwen3.5-9b"
+model = "/storage/crosspool-models/Qwen/Qwen3.5-9B"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

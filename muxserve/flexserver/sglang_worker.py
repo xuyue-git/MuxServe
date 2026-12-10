@@ -77,6 +77,10 @@ class InputMetadata:
         self.num_prompt_tokens = sum(prompt_lens)
         self.num_generation_tokens = context_lens.shape[0]
         self.num_valid_tokens = slot_mapping.shape[0]
+        # Qwen3.5's linear-attention state slot of each request (sglang_runtime.pipeline_step) and,
+        # for a captured decode batch, its one-token query offsets.
+        self.state_slots = None
+        self.query_start_loc = None
         assert self.block_tables.shape[1] == self.num_generation_tokens
         assert context_lens.shape[0] == self.num_generation_tokens
 
@@ -126,20 +130,24 @@ class HeadwiseAttention:
 
     def __init__(self, key_cache: torch.Tensor, value_cache: torch.Tensor,
                  num_heads: int, num_kv_heads: int,
-                 prefill: RaggedPrefill = None) -> None:
+                 prefill: RaggedPrefill = None, linear=None) -> None:
         from sglang.kernels.ops.attention import headwise
         self.ops = headwise
         self.key_cache = key_cache
         self.value_cache = value_cache
         self.block_size = value_cache.shape[-1]
         self.prefill = prefill
+        # The linear-attention layers' backend (Qwen3.5; linear_attention below), else None.
+        self.linear = linear
         # PagedAttention.__init__: head_mapping, built once.
         self.head_mapping = torch.repeat_interleave(
             torch.arange(num_kv_heads, dtype=torch.int32, device=key_cache.device),
             num_heads // num_kv_heads)
 
-    def forward(self, q, k, v, layer, forward_batch, save_kv_cache=True,
-                **kwargs):
+    def forward(self, q=None, k=None, v=None, layer=None, forward_batch=None,
+                save_kv_cache=True, **kwargs):
+        if "mixed_qkv" in kwargs:  # a linear-attention layer (RadixLinearAttention)
+            return self.linear.forward(layer, forward_batch, **kwargs)
         if kwargs or not save_kv_cache:
             raise RuntimeError(f"Unsupported attention options {sorted(kwargs)}")
         meta: InputMetadata = forward_batch.input_metadata
@@ -177,6 +185,11 @@ class HeadwiseAttention:
 
         return output.view(-1, num_heads * head_size)
 
+    def scratch(self, key_cache, value_cache, num_heads, num_kv_heads):
+        """The same attention on other pools (_scratch_attention)."""
+        return HeadwiseAttention(key_cache, value_cache, num_heads, num_kv_heads, self.prefill,
+                                 None if self.linear is None else self.linear.scratch())
+
 
 class _ForwardBatch:
     """What SGLang's layers read from a forward batch on this path."""
@@ -199,9 +212,262 @@ def _scratch_attention(attention: HeadwiseAttention, num_heads: int,
     write K/V, so they write here instead of into FlexStore's pool."""
     key = attention.key_cache
     value = attention.value_cache
-    return HeadwiseAttention(key.new_zeros((1, *key.shape[1:])),
+    return attention.scratch(key.new_zeros((1, *key.shape[1:])),
                              value.new_zeros((1, *value.shape[1:])),
-                             num_heads, num_kv_heads, attention.prefill)
+                             num_heads, num_kv_heads)
+
+
+class TritonPrefill:
+    """SGLang's Triton prompt-attention plan (TritonAttnBackend.init_forward_metadata, extend
+    without a cached prefix): the query offsets, an empty prefix, the longest prompt."""
+
+    def __init__(self, device: torch.device) -> None:
+        self.device = device
+
+    def plan(self, prompt_lens: List[int]) -> None:
+        lens = torch.tensor(prompt_lens, dtype=torch.int32, device=self.device)
+        self.qo_indptr = torch.zeros(len(prompt_lens) + 1, dtype=torch.int32, device=self.device)
+        self.qo_indptr[1:] = torch.cumsum(lens, dim=0)
+        self.kv_indptr = torch.zeros_like(self.qo_indptr)
+        self.kv_indices = torch.empty(0, dtype=torch.int64, device=self.device)
+        self.max_len = max(prompt_lens)
+        self.prompt_lens = prompt_lens
+
+
+def triton_decode_splits(model_config, tensor_parallel_size: int, gpu_id: int) -> SimpleNamespace:
+    """TritonAttnBackend's decode split settings (its __init__), what its get_num_kv_splits
+    reads."""
+    from sglang.srt.runtime_context import get_exec
+    from sglang.srt.utils import get_bool_env_var, get_device_core_count, get_int_env_var
+    kernel = get_exec().kernel
+    splits = SimpleNamespace(
+        num_head=model_config.get_max_num_attention_heads() // tensor_parallel_size,
+        num_kv_head=model_config.get_num_kv_heads(tensor_parallel_size),
+        device_core_count=get_device_core_count(gpu_id),
+        static_kv_splits=get_bool_env_var("SGLANG_TRITON_DECODE_ATTN_STATIC_KV_SPLITS", "false"),
+        max_kv_splits=kernel.triton_attention_num_kv_splits,
+        enable_deterministic=get_exec().deterministic.enable_deterministic_inference,
+        split_tile_size=kernel.triton_attention_split_tile_size)
+    if splits.enable_deterministic:
+        splits.split_tile_size = get_int_env_var("SGLANG_TRITON_DECODE_SPLIT_TILE_SIZE", 256)
+        splits.static_kv_splits = False
+    if splits.split_tile_size is not None:
+        splits.max_kv_splits = (model_config.context_len + splits.split_tile_size - 1
+                                ) // splits.split_tile_size
+    return splits
+
+
+class TritonAttention(HeadwiseAttention):
+    """SGLang's Triton attention (TritonAttnBackend: extend without a cached prefix, and decode),
+    the backend SGLang resolves for gpt-oss and Gemma 4 on this GPU, on FlexStore's blocks. A
+    block holds one (layer, KV head) x 32 tokens, as for the head-wise path; here a block's rows
+    are token-major, so the pool read as [blocks x 32, head size] is a token-indexed K (V)
+    buffer and slot = block x 32 + offset is its row. The decode kernel runs once per KV head, on
+    that head's query group and rows; a layer with a smaller head size (Gemma 4's sliding layers)
+    uses the first columns of a row."""
+
+    def __init__(self, key_cache, value_cache, num_heads, num_kv_heads, prefill: TritonPrefill,
+                 first_layer, splits: SimpleNamespace, linear=None) -> None:
+        super().__init__(key_cache, value_cache, num_heads, num_kv_heads, prefill, linear)
+        from sglang.kernels.ops.attention.decode_attention import decode_attention_fwd
+        from sglang.kernels.ops.attention.extend_attention import extend_attention_fwd
+        from sglang.srt.layers.attention.triton_backend import (TritonAttnBackend,
+                                                                logit_capping_mod)
+        self.decode_attention_fwd = decode_attention_fwd
+        self.extend_attention_fwd = extend_attention_fwd
+        self.get_num_kv_splits = TritonAttnBackend.get_num_kv_splits
+        self.logit_capping_mod = logit_capping_mod
+        head_size = value_cache.shape[1]
+        self.k_rows = key_cache.view(-1, head_size)
+        self.v_rows = value_cache.view(-1, head_size)
+        self.first_layer = first_layer
+        self.splits = splits
+        self.num_kv_splits = None
+
+    def scratch(self, key_cache, value_cache, num_heads, num_kv_heads):
+        return TritonAttention(key_cache, value_cache, num_heads, num_kv_heads, self.prefill,
+                               self.first_layer, self.splits,
+                               None if self.linear is None else self.linear.scratch())
+
+    def forward(self, q=None, k=None, v=None, layer=None, forward_batch=None,
+                save_kv_cache=True, **kwargs):
+        if "mixed_qkv" in kwargs:
+            return self.linear.forward(layer, forward_batch, **kwargs)
+        sinks = kwargs.pop("sinks", None)  # gpt-oss
+        if kwargs:
+            raise RuntimeError(f"Unsupported attention options {sorted(kwargs)}")
+        meta: InputMetadata = forward_batch.input_metadata
+        num_heads, num_kv_heads = layer.tp_q_head_num, layer.tp_k_head_num
+        dk, dv = layer.qk_head_dim, layer.v_head_dim
+        k_rows, v_rows = self.k_rows[:, :dk], self.v_rows[:, :dv]
+        # This layer's rows of this step's tokens; Gemma 4's KV-shared layers carry the layer id
+        # of the layer whose K/V they read.
+        slots = meta.slot_mapping[:, layer.layer_id, :num_kv_heads]
+        if save_kv_cache and k is not None:
+            num_valid_tokens = meta.num_valid_tokens
+            k_rows[slots] = k.view(-1, num_kv_heads, dk)[:num_valid_tokens]
+            v_rows[slots] = v.view(-1, num_kv_heads, dv)[:num_valid_tokens]
+        # Padded rows stay zero: they go on through the MoE router (gpt-oss).
+        output = q.new_zeros((q.shape[0], num_heads * dv))
+        logit_cap = self.logit_capping_mod(layer.logit_capping_method, layer.logit_cap)
+        window = layer.sliding_window_size
+        window = window if window is not None and window > -1 else -1
+
+        num_prompt_tokens = meta.num_prompt_tokens
+        if num_prompt_tokens > 0:
+            assert meta.num_generation_tokens == 0
+            tokens = num_prompt_tokens
+            if k is None:  # a KV-shared layer: the K/V its source layer stored in this step
+                k, v = k_rows[slots[:tokens]], v_rows[slots[:tokens]]
+            plan = self.prefill
+            self.extend_attention_fwd(
+                q[:tokens].view(tokens, num_heads, dk),
+                k.view(-1, num_kv_heads, dk)[:tokens].contiguous(),
+                v.view(-1, num_kv_heads, dv)[:tokens].contiguous(),
+                output[:tokens].view(tokens, num_heads, dv),
+                k_rows.unsqueeze(1), v_rows.unsqueeze(1),  # no cached prefix: never read
+                plan.qo_indptr, plan.kv_indptr, plan.kv_indices, None, True, None,
+                plan.max_len, 1.0, 1.0, layer.scaling, logit_cap=logit_cap,
+                sliding_window_size=window, sinks=sinks, window_kv_offsets=None,
+                xai_temperature_len=layer.xai_temperature_len, page_size=1,
+                extend_seq_lens_cpu=plan.prompt_lens)
+
+        bs = meta.num_generation_tokens
+        if bs > 0:
+            assert num_prompt_tokens == 0
+            device = q.device
+            context_lens = meta.context_lens
+            if layer is self.first_layer:  # once per step, from the full lengths, as SGLang does
+                self.num_kv_splits = torch.empty((bs, ), dtype=torch.int32, device=device)
+                self.get_num_kv_splits(self.splits, self.num_kv_splits, context_lens)
+            # The tokens each request attends to (the last `window` ones in a sliding layer, as
+            # update_sliding_window_buffer) and their rows, packed as SGLang's kv_indptr /
+            # kv_indices; fixed shapes, so a CUDA graph captures it.
+            lens = context_lens.long()
+            if window > -1:
+                lens = torch.clamp(lens, max=window)
+            starts = context_lens.long() - lens
+            kv_indptr = torch.zeros(bs + 1, dtype=torch.int32, device=device)
+            kv_indptr[1:] = torch.cumsum(lens, dim=0)
+            tables = meta.block_tables[layer.layer_id]  # [requests, KV heads, blocks]
+            num_blocks = tables.shape[-1]
+            offsets = torch.arange(num_blocks * self.block_size, device=device)
+            tokens = starts[:, None] + offsets[None, :]
+            blocks = torch.clamp(tokens // self.block_size, max=num_blocks - 1)
+            unused = bs * offsets.shape[0]
+            destinations = torch.where(offsets[None, :] < lens[:, None],
+                                       kv_indptr[:-1, None].long() + offsets[None, :], unused)
+            query = q[:bs].view(bs, num_heads, dk)
+            out = output[:bs].view(bs, num_heads, dv)
+            group = num_heads // num_kv_heads
+            for head in range(num_kv_heads):
+                rows = (tables[:, head, :].long().gather(1, blocks) * self.block_size
+                        + tokens % self.block_size)
+                kv_indices = torch.zeros(unused + 1, dtype=torch.int64, device=device)
+                kv_indices.scatter_(0, destinations.flatten(), rows.flatten())
+                heads = slice(head * group, (head + 1) * group)
+                self.decode_attention_fwd(
+                    query[:, heads], k_rows.unsqueeze(1), v_rows.unsqueeze(1), out[:, heads],
+                    kv_indptr, kv_indices,
+                    torch.empty((bs, group, self.splits.max_kv_splits, dv), dtype=torch.float32,
+                                device=device),
+                    torch.empty((bs, group, self.splits.max_kv_splits), dtype=torch.float32,
+                                device=device),
+                    self.num_kv_splits, self.splits.max_kv_splits, layer.scaling, 1.0, 1.0,
+                    logit_cap=logit_cap, sinks=None if sinks is None else sinks[heads],
+                    xai_temperature_len=layer.xai_temperature_len, enable_lean=False)
+        return output
+
+
+def linear_attention(states: List[torch.Tensor], layer_ids: List[int]):
+    """SGLang's GDN linear-attention backend (GDNAttnBackend.forward_extend / forward_decode with
+    the kernels SGLang resolves) on the state FlexStore keeps: `states` = [conv window, recurrent
+    state], each [linear layers, slots, ...], `layer_ids` the layer id of each linear layer."""
+    from sglang.srt.layers.attention.linear.gdn_backend import (GDNAttnBackend,
+                                                                GDNKernelDispatcher)
+    from sglang.srt.layers.attention.linear.utils import resolve_linear_attn_backends
+    from sglang.srt.layers.attention.mamba.mamba2_metadata import ForwardMetadata
+
+    class LinearAttention(GDNAttnBackend):
+
+        def __init__(self, states, layer_ids):
+            # Not GDNAttnBackend.__init__ (it builds on SGLang's model runner and pools): only what
+            # forward_extend / forward_decode read. On this GPU (A100) SGLang has no FlashInfer
+            # prefill default for GDN (flashinfer_gdn_prefill_default), so none is passed.
+            self.states = states
+            self.layer_ids = layer_ids
+            self.index = {layer_id: i for i, layer_id in enumerate(layer_ids)}
+            backends = resolve_linear_attn_backends()
+            self.kernel_dispatcher = GDNKernelDispatcher(backends.decode, backends.prefill,
+                                                         backends.verify)
+            self.mis_metadata = None
+            self.req_to_token_pool = self  # mamba2_layer_cache below
+            self.forward_metadata = None
+            self.meta = None
+
+        def mamba2_layer_cache(self, layer_id):
+            conv, temporal = (state[self.index[layer_id]] for state in self.states)
+            return SimpleNamespace(conv=[conv], temporal=temporal, replayssm_d=None,
+                                   replayssm_k=None, replayssm_g=None, replayssm_rawv=None)
+
+        def scratch(self):
+            return LinearAttention([state.new_zeros((state.shape[0], 1, *state.shape[2:]))
+                                    for state in self.states], self.layer_ids)
+
+        def prepare(self, meta, forward_mode, rows: int, decode: bool):
+            """This step's metadata, once per step: each request's slot and query offsets."""
+            slots = meta.state_slots
+            device = slots.device
+            if decode:
+                if slots.shape[0] < rows:  # eager: the batch is padded to a multiple of 8
+                    slots = torch.nn.functional.pad(slots, (0, rows - slots.shape[0]),
+                                                    value=-1)  # SGLang's PAD_SLOT_ID: skipped
+                query_start_loc = meta.query_start_loc
+                if query_start_loc is None:
+                    query_start_loc = torch.arange(rows + 1, dtype=torch.int32, device=device)
+                batch_size = rows
+            else:
+                lens = torch.tensor(meta.prompt_lens, dtype=torch.int32, device=device)
+                query_start_loc = torch.zeros(len(meta.prompt_lens) + 1, dtype=torch.int32,
+                                              device=device)
+                query_start_loc[1:] = torch.cumsum(lens, dim=0)
+                batch_size = len(meta.prompt_lens)
+            self.forward_metadata = ForwardMetadata(query_start_loc=query_start_loc,
+                                                    mamba_cache_indices=slots)
+            self.batch = SimpleNamespace(
+                forward_mode=forward_mode, batch_size=batch_size, mamba_track_mask=None,
+                extend_prefix_lens=torch.zeros(batch_size, dtype=torch.int32, device=device),
+                extend_seq_lens_cpu=meta.prompt_lens, spec_info=None)
+            self.meta = meta
+
+        def forward(self, layer, forward_batch, mixed_qkv, a, b, **kwargs):
+            meta = forward_batch.input_metadata
+            decode = forward_batch.forward_mode.is_decode()
+            rows = (mixed_qkv[0] if isinstance(mixed_qkv, tuple) else mixed_qkv).shape[0]
+            if meta is not self.meta:
+                self.prepare(meta, forward_batch.forward_mode, rows, decode)
+            if decode:
+                return self.forward_decode(layer, self.batch, mixed_qkv, a, b, **kwargs)
+            # A prompt starts from a cleared state (SGLang clears a slot when it hands it out).
+            slots = self.forward_metadata.mamba_cache_indices
+            for state in self.states:
+                state[self.index[layer.layer_id]][slots] = 0
+            tokens = meta.num_prompt_tokens
+            if rows > tokens and "linear_attn_output" not in kwargs:
+                # Eager: the batch is padded to a multiple of 8. Run the real tokens and keep the
+                # padding zero, as SGLang's _linear_attention_with_output_impl does.
+                output = mixed_qkv.new_zeros((1, rows, layer.num_v_heads, layer.head_v_dim))
+                real = output[:, :tokens]
+                ret = self.forward_extend(layer, self.batch, mixed_qkv[:tokens],
+                                          a.narrow(0 if a.ndim == 2 else 1, 0, tokens),
+                                          b.narrow(0 if b.ndim == 2 else 1, 0, tokens),
+                                          linear_attn_output=real)
+                if ret.data_ptr() != real.data_ptr():
+                    real.copy_(ret)
+                return output
+            return self.forward_extend(layer, self.batch, mixed_qkv, a, b, **kwargs)
+
+    return LinearAttention(states, layer_ids)
 
 
 # SGLang's decode CUDA graph (DecodeCudaGraphRunner, FULL backend, its default):
@@ -226,6 +492,8 @@ class _GraphMetadata:
         self.block_tables = graphs.tables[:, :bs]
         self.context_lens = graphs.context_lens[:bs]
         self.max_context_len = graphs.max_context
+        self.state_slots = graphs.state_slots[:bs]
+        self.query_start_loc = graphs.query_start_loc[:bs + 1]
 
 
 class DecodeGraphs:
@@ -279,6 +547,10 @@ class DecodeGraphs:
                                    (max_context + block_size - 1) // block_size),
                                   dtype=torch.int32, device=device)
         self.context_lens = torch.ones(self.max_bs, dtype=torch.int32, device=device)
+        # Linear-attention state slots (-1 on padded rows: SGLang's PAD_SLOT_ID, skipped) and the
+        # one-token query offsets.
+        self.state_slots = torch.full((self.max_bs, ), -1, dtype=torch.int32, device=device)
+        self.query_start_loc = torch.arange(self.max_bs + 1, dtype=torch.int32, device=device)
         self.graphs, self.outputs = {}, {}
 
     def run(self, input_tensor, positions, meta: InputMetadata) -> torch.Tensor:
@@ -300,6 +572,9 @@ class DecodeGraphs:
             self.slots[bs:size] = self.slots[bs - 1]
             self.tables[:, bs:size] = self.tables[:, bs - 1:bs]
             self.context_lens[bs:size] = self.context_lens[bs - 1]
+        if meta.state_slots is not None:
+            self.state_slots[:bs].copy_(meta.state_slots)
+            self.state_slots[bs:size] = -1
         self.graphs[size].replay()
         return self.outputs[size][:bs]
 
@@ -328,10 +603,12 @@ class _PrefillForwardBatch(_ForwardBatch):
 
 def _scratch_prompt_metadata(tokens: int, layers: int, heads: int, device) -> InputMetadata:
     """One prompt of `tokens` tokens whose K/V all go to slot 0 (scratch pool)."""
-    return InputMetadata([tokens],
+    meta = InputMetadata([tokens],
                          torch.zeros((tokens, layers, heads), dtype=torch.int64, device=device),
                          torch.zeros((0,), dtype=torch.int32, device=device), 0,
                          torch.zeros((layers, 0, heads, 0), dtype=torch.int32, device=device))
+    meta.state_slots = torch.zeros((1, ), dtype=torch.int32, device=device)
+    return meta
 
 
 class PrefillGraphs:
@@ -423,7 +700,7 @@ def _sglang_prefill_capture_scope():
 
 def greedy_sample(lm_head_weight: torch.Tensor, hidden_states: torch.Tensor,
                   input_metadata: InputMetadata, vocab_size: int,
-                  tp_group) -> List[int]:
+                  tp_group, suppress_token_ids: torch.Tensor = None) -> List[int]:
     """flexserver/sampler.py GreedySampler.forward with vLLM's _get_logits
     (matmul, TP all-gather, cut to vocab_size)."""
     if input_metadata.num_prompts > 0:
@@ -436,6 +713,8 @@ def greedy_sample(lm_head_weight: torch.Tensor, hidden_states: torch.Tensor,
     logits = torch.matmul(hidden_states, lm_head_weight.t())
     logits = tp_group.all_gather(logits, dim=-1)
     logits = logits[:, :vocab_size]
+    if suppress_token_ids is not None:  # Gemma 4 12B: SGLang's forward gives them the lowest logit
+        logits.index_fill_(1, suppress_token_ids, torch.finfo(logits.dtype).min)
 
     if input_metadata.num_prompts > 0:
         num_tokens = input_metadata.num_prompts
@@ -479,14 +758,15 @@ def flexstore_model_loader(tcp_client, model_name):
 
         def load_model(self, *, model_config, device_config):
             from sglang.srt.model_loader.loader import (
-                _get_quantization_config, _initialize_model)
+                DefaultModelLoader, _get_quantization_config, _initialize_model)
             from sglang.srt.model_loader.utils import set_default_torch_dtype
             from sglang.srt.weight_cache.ipc_loader import IpcModelLoader
 
             quant_config = _get_quantization_config(model_config,
                                                     self.load_config)
-            if quant_config is not None:
-                raise RuntimeError("FlexStore serves unquantized FP16 / BF16 weights only")
+            family = family_of(model_config.hf_config)
+            # Parts SGLang builds but does not load for text (vision / audio towers).
+            not_served = getattr(family, "NOT_SERVED", ())
             with set_default_torch_dtype(model_config.dtype):
                 with torch.device("meta"):
                     model = _initialize_model(model_config, self.load_config,
@@ -497,7 +777,11 @@ def flexstore_model_loader(tcp_client, model_name):
             tcp_client.send_pyobj(["weight", [rank, model_name]])
             data = tcp_client.recv_pyobj()
 
-            params = dict(model.named_parameters())
+            params = {name: param for name, param in model.named_parameters()
+                      if not name.startswith(not_served)}
+            # Buffers loaded from the checkpoint (Gemma 4's layer_scalar).
+            params.update({name: buffer for name, buffer in model.named_buffers()
+                           if name in data and name not in params})
             if set(params) != set(data):
                 raise RuntimeError(
                     "FlexStore weights differ from SGLang's parameters: only "
@@ -511,12 +795,21 @@ def flexstore_model_loader(tcp_client, model_name):
                         f"{name}: FlexStore {tuple(tensor.shape)} "
                         f"{tensor.dtype} vs SGLang {tuple(param.shape)} "
                         f"{param.dtype}")
-                IpcModelLoader._set_module_tensor(model, name, tensor,
-                                                  is_param=True)
+                IpcModelLoader._set_module_tensor(
+                    model, name, tensor, is_param=isinstance(param, torch.nn.Parameter))
             ropes = _local_rope_caches(model)
+            # What SGLang computes while building / loading and FlexStore does not serve.
+            materialize = getattr(family, "materialize", None)
+            if materialize is not None:
+                materialize(model)
+            if quant_config is not None:
+                # SGLang's step after loading a quantized model (gpt-oss: its MXFP4 experts are
+                # repacked for the MoE kernel).
+                DefaultModelLoader.postprocess_weights(
+                    model, torch.device("cuda", torch.cuda.current_device()))
             left = [name for name, tensor in itertools.chain(
                 model.named_parameters(), model.named_buffers())
-                    if tensor.device.type == "meta"]
+                    if tensor.device.type == "meta" and not name.startswith(not_served)]
             if left:
                 raise RuntimeError(f"Tensors left on meta: {left[:8]}")
             logger.info(f"Mapped {len(params)} FlexStore tensors, computed "
@@ -607,15 +900,28 @@ class SGLangWorker:
                 ps=ps, nccl_port=master_port, server_args=server_args)
         self.model = self.model_runner.model
         self.hf_config = model_config.hf_config
-        self.vocab_size = self.hf_config.vocab_size
-        self.num_hidden_layers = self.hf_config.num_hidden_layers
+        # The language model's config (a multimodal checkpoint keeps it in text_config).
+        text_config = self.hf_config.get_text_config()
+        self.vocab_size = text_config.vocab_size
+        self.num_hidden_layers = text_config.num_hidden_layers
         # Where SGLang's model keeps its parts: the model family's (muxserve/models/), e.g.
         # model.model, model.model.layers[i].self_attn.attn, model.lm_head for LLaMA.
         family = family_of(self.hf_config)
         self.decoder = family.decoder(self.model)
         self.attention_layers = family.attention_layers(self.model)
         self.lm_head_weight = family.lm_head_weight(self.model)
-        attn = self.attention_layers[0]
+        # The first attention layer (Qwen3.5 starts with linear-attention layers, which have none).
+        attn = next(layer for layer in self.attention_layers if hasattr(layer, "tp_k_head_num"))
+        self.first_attention_layer = attn
+        # Qwen3.5's linear-attention layers, whose state FlexStore keeps (empty for other models).
+        self.linear_layer_ids = [layer.layer_id for layer in self.attention_layers
+                                 if not hasattr(layer, "tp_k_head_num")]
+        # Tokens SGLang never samples (Gemma 4 12B's suppress_token_ids), else None.
+        suppress = getattr(self.model, "suppress_token_ids", None)
+        self.suppress_token_ids = (torch.tensor(suppress, dtype=torch.long, device="cuda")
+                                   if suppress else None)
+        self.tensor_parallel_size = tensor_parallel_size
+        self.local_rank = local_rank
         self.num_heads = attn.tp_q_head_num
         self.num_kv_heads = attn.tp_k_head_num
         self.head_dim = attn.head_dim
@@ -635,9 +941,10 @@ class SGLangWorker:
             f"prefill CUDA graph {graph_config.prefill.backend} token buckets "
             f"{graph_config.prefill.bs}; custom all-reduce "
             f"{'off' if cfg.disable_custom_all_reduce else 'on'}")
-        if prefill_backend != "flashinfer":
+        if prefill_backend not in ("flashinfer", "triton"):
             raise RuntimeError(f"SGLang resolved prefill attention {prefill_backend!r}; "
-                               "this engine implements its FlashInfer path only")
+                               "this engine implements its FlashInfer and Triton paths only")
+        self.prefill_backend = prefill_backend
         # A prefill rank uses the prefill graphs, a decode rank the decode
         # graphs (SGLang's rule for disaggregated prefill / decode servers).
         self.capture_decode_graphs = (decode_graphs and
@@ -657,12 +964,21 @@ class SGLangWorker:
                                f"this engine implements {implemented!r} for this phase")
         return True
 
-    def set_cache(self, key_cache: torch.Tensor, value_cache: torch.Tensor):
+    def set_cache(self, key_cache: torch.Tensor, value_cache: torch.Tensor,
+                  states: List[torch.Tensor] = None):
         from sglang.srt.model_executor.forward_context import ForwardContext
-        prefill = RaggedPrefill(self.num_heads, self.num_kv_heads, self.head_dim,
-                                self.model_runner.dtype, key_cache.device)
-        self.attention = HeadwiseAttention(key_cache, value_cache, self.num_heads,
-                                           self.num_kv_heads, prefill)
+        linear = None if states is None else linear_attention(states, self.linear_layer_ids)
+        if self.prefill_backend == "triton":
+            self.attention = TritonAttention(
+                key_cache, value_cache, self.num_heads, self.num_kv_heads,
+                TritonPrefill(key_cache.device), self.first_attention_layer,
+                triton_decode_splits(self.model_runner.model_config, self.tensor_parallel_size,
+                                     self.local_rank), linear)
+        else:
+            prefill = RaggedPrefill(self.num_heads, self.num_kv_heads, self.head_dim,
+                                    self.model_runner.dtype, key_cache.device)
+            self.attention = HeadwiseAttention(key_cache, value_cache, self.num_heads,
+                                               self.num_kv_heads, prefill, linear)
         self.forward_context = ForwardContext(attn_backend=self.attention)
         if self.capture_decode_graphs:
             self.decode_graphs = DecodeGraphs(self, self.decode_graph_config.bs,
@@ -713,4 +1029,5 @@ class SGLangWorker:
                         input_tensor, positions,
                         _ForwardBatch(ForwardMode.DECODE, input_metadata))
         return greedy_sample(self.lm_head_weight, hidden_states,
-                             input_metadata, self.vocab_size, self.tp_group)
+                             input_metadata, self.vocab_size, self.tp_group,
+                             self.suppress_token_ids)
