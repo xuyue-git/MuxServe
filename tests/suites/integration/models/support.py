@@ -78,6 +78,7 @@ def check(label, ckpt, cfg, tp, dtype, expected):
 def qwen_cfg(arch, **kw):
     cfg = SimpleNamespace(architectures=[arch], num_hidden_layers=2, vocab_size=128, **kw)
     cfg.head_dim = kw.get("head_dim", cfg.hidden_size // cfg.num_attention_heads)
+    cfg.get_text_config = lambda: cfg  # as a text-only Hugging Face config answers
     return cfg
 
 

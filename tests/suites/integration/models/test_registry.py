@@ -31,7 +31,8 @@ def test_unknown_family():
 def test_kv_heads_per_rank():
     assert kv_heads_per_rank(SimpleNamespace(num_key_value_heads=8, num_attention_heads=40), 4) == 2
     assert kv_heads_per_rank(SimpleNamespace(num_attention_heads=32), 4) == 8  # OPT
-    for kv in (2, 6):
+    assert kv_heads_per_rank(SimpleNamespace(num_key_value_heads=2, num_attention_heads=8), 4) == 1
+    for kv in (3, 6):
         try:
             kv_heads_per_rank(SimpleNamespace(num_key_value_heads=kv, num_attention_heads=12), 4)
         except RuntimeError:

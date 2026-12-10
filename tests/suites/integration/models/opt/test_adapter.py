@@ -16,9 +16,11 @@ from tests.suites.integration.models.support import check, ref_col, ref_qkv, ref
 
 
 def opt_cfg(**kw):
-    return SimpleNamespace(architectures=["OPTForCausalLM"], num_hidden_layers=12, vocab_size=100,
-                           max_position_embeddings=30, tie_word_embeddings=True,
-                           _remove_final_layer_norm=False, **kw)
+    cfg = SimpleNamespace(architectures=["OPTForCausalLM"], num_hidden_layers=12, vocab_size=100,
+                          max_position_embeddings=30, tie_word_embeddings=True,
+                          _remove_final_layer_norm=False, **kw)
+    cfg.get_text_config = lambda: cfg  # as a text-only Hugging Face config answers
+    return cfg
 
 
 def opt_ckpt(cfg, dtype, prefix):
