@@ -914,3 +914,231 @@ model_id = "Qwen/Qwen3-30B-A3B"
 prompts = { kind = "random", input_tokens = 512 }
 output_tokens = 128
 sampling = { temperature = 0.0, ignore_eos = true }
+
+# === The models adapted on 2026-12-09/10, alone and mixed (2026-12-10) ===============================
+# The same requests as the 2026-12-04 cases above (serial and burst, 512 / 128 tokens). Gemma 4 E2B
+# alone runs on 1 GPU (one KV head). Mixed models share one KV pool, so they need one head size and
+# dtype: Gemma 4 E2B + 12B (512), Llama 3.2 1B + gpt-oss 20B (64); Qwen3.5 9B (256) matches no other
+# model and runs alone only.
+
+# --- gpt-oss 20B alone: serial ---
+[serving_cases.fbee4b63-d31d-4c3d-93de-8e6d339ec41a]
+description = "MuxServe, gpt-oss 20B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.fbee4b63-d31d-4c3d-93de-8e6d339ec41a.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "openai/gpt-oss-20b" = 100.0 }
+
+[[serving_cases.fbee4b63-d31d-4c3d-93de-8e6d339ec41a.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- gpt-oss 20B alone: burst ---
+[serving_cases.477463ac-adc8-4ada-80e6-3f845d9b0b96]
+description = "MuxServe, gpt-oss 20B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.477463ac-adc8-4ada-80e6-3f845d9b0b96.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "openai/gpt-oss-20b" = 1000.0 }
+
+[[serving_cases.477463ac-adc8-4ada-80e6-3f845d9b0b96.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3.5 9B alone: serial ---
+[serving_cases.ad36d817-7309-4342-be42-d94fba60d87d]
+description = "MuxServe, Qwen3.5 9B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.ad36d817-7309-4342-be42-d94fba60d87d.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "Qwen/Qwen3.5-9B" = 100.0 }
+
+[[serving_cases.ad36d817-7309-4342-be42-d94fba60d87d.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen3.5 9B alone: burst ---
+[serving_cases.ccf6f039-64d2-4194-a720-dfe9ff62e874]
+description = "MuxServe, Qwen3.5 9B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.ccf6f039-64d2-4194-a720-dfe9ff62e874.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "Qwen/Qwen3.5-9B" = 1000.0 }
+
+[[serving_cases.ccf6f039-64d2-4194-a720-dfe9ff62e874.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Gemma 4 12B alone: serial ---
+[serving_cases.c3586af7-19e1-4bb9-b08b-7336b2c328ec]
+description = "MuxServe, Gemma 4 12B alone on 4 GPUs, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.c3586af7-19e1-4bb9-b08b-7336b2c328ec.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "google/gemma-4-12B-it" = 100.0 }
+
+[[serving_cases.c3586af7-19e1-4bb9-b08b-7336b2c328ec.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Gemma 4 12B alone: burst ---
+[serving_cases.ab299e2b-b078-40a6-96a1-18b563e1a67f]
+description = "MuxServe, Gemma 4 12B alone on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.ab299e2b-b078-40a6-96a1-18b563e1a67f.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "google/gemma-4-12B-it" = 1000.0 }
+
+[[serving_cases.ab299e2b-b078-40a6-96a1-18b563e1a67f.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Gemma 4 E2B alone: serial ---
+[serving_cases.60343fd2-8e99-4c4d-b0ae-83b0c7f40db6]
+description = "MuxServe, Gemma 4 E2B alone on 1 GPU, one request at a time (lowest latency): about 32 requests queued at once, max_inflight 1; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 1
+request_timeout_seconds = 1800.0
+
+[serving_cases.60343fd2-8e99-4c4d-b0ae-83b0c7f40db6.arrivals]
+kind = "poisson"
+duration_seconds = 0.32
+rates = { "google/gemma-4-E2B-it" = 100.0 }
+
+[[serving_cases.60343fd2-8e99-4c4d-b0ae-83b0c7f40db6.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Gemma 4 E2B alone: burst ---
+[serving_cases.5384738e-6e75-4798-ac1b-3d0d4f27ae44]
+description = "MuxServe, Gemma 4 E2B alone on 1 GPU, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5384738e-6e75-4798-ac1b-3d0d4f27ae44.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "google/gemma-4-E2B-it" = 1000.0 }
+
+[[serving_cases.5384738e-6e75-4798-ac1b-3d0d4f27ae44.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Gemma 4 E2B + 12B together: burst ---
+[serving_cases.5c9e06b2-6676-4605-b163-009b9746d864]
+description = "MuxServe, Gemma 4 E2B + 12B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b-12b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5c9e06b2-6676-4605-b163-009b9746d864.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "google/gemma-4-E2B-it" = 1000.0, "google/gemma-4-12B-it" = 1000.0 }
+
+[[serving_cases.5c9e06b2-6676-4605-b163-009b9746d864.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.5c9e06b2-6676-4605-b163-009b9746d864.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Llama 3.2 1B + gpt-oss 20B together: burst ---
+[serving_cases.861f3d58-3bba-4c6b-b43b-02ab1d2cbe6e]
+description = "MuxServe, Llama 3.2 1B + gpt-oss 20B together on 4 GPUs, all requests at once (highest throughput): about 1000 per model within 1 s, max_inflight 512; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-gpt-oss-20b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.861f3d58-3bba-4c6b-b43b-02ab1d2cbe6e.arrivals]
+kind = "poisson"
+duration_seconds = 1.0
+rates = { "LLM-Research/Llama-3.2-1B" = 1000.0, "openai/gpt-oss-20b" = 1000.0 }
+
+[[serving_cases.861f3d58-3bba-4c6b-b43b-02ab1d2cbe6e.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.861f3d58-3bba-4c6b-b43b-02ab1d2cbe6e.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }

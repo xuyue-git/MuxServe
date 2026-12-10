@@ -1,0 +1,30 @@
+# Gemma 4 E2B + 12B on 4 GPUs (deployment = "gemma4-e2b-12b"): one family in one KV pool (both
+# BF16 with 512-dim heads in the pool). TP4 on GPUs 0-3, MPS 100 / 40, max_num_seqs 16, as in the
+# other mixed deployments; E2B's one KV head is on every GPU, as the 12B's full-attention one. KV pool
+# by the paper's rule with the weights each GPU really holds (12B 7.5 GB; E2B about 6 GB, its
+# embeddings are on every GPU) and 8 GB per model for its two processes (as gemma4-12b.toml):
+# (40 - 7.5 - 6 - (0.8 x 2 + 8) x 2) / 40. ADBS ranks the models in this order: E2B rank 0, 12B rank 1.
+num_gpus = 4
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.1825
+
+[workloads]
+
+[[models]]
+name = "gemma4-e2b"
+model = "/storage/crosspool-models/google/gemma-4-E2B-it"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 40]
+model_dtype = "bf16"
+
+[[models]]
+name = "gemma4-12b"
+model = "/storage/crosspool-models/google/gemma-4-12B-it"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 40]
+model_dtype = "bf16"
