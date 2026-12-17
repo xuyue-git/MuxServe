@@ -1,4 +1,3 @@
-import io
 import os
 import re
 import subprocess
@@ -162,11 +161,6 @@ def find_version(filepath: str):
         if version_match:
             return version_match.group(1)
         raise RuntimeError("Unable to find version string.")
-
-
-def read_readme() -> str:
-    """Read the README file."""
-    return io.open(get_path("README.md"), "r", encoding="utf-8").read()
 
 
 setuptools.setup(

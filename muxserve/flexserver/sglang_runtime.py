@@ -67,13 +67,6 @@ def _get_max_len(hf_config) -> int:
     return derived_max_model_len
 
 
-def _get_num_kv_heads(hf_config, tensor_parallel_size: int) -> int:
-    """vLLM 0.2.0 ModelConfig.get_num_kv_heads for the LLaMA family.
-    Changed: muxserve.models.kv_heads_per_rank, the count FlexStore allocates with (the same
-    value; it refuses KV heads that do not split over the ranks)."""
-    return kv_heads_per_rank(hf_config, tensor_parallel_size)
-
-
 class SGLangRuntime:
 
     def __init__(self, model_id: int, model_name: str, model: str,
@@ -125,11 +118,10 @@ class SGLangRuntime:
         # tcp client for muxserve (the weights, the KV pool and every
         # cache_alloc / free_cache go through FlexStore, as in the original)
         self.tcp_client = tcp_client
-        self.is_muxserve = (self.tcp_client is not None)
 
         self._init_workers(model, tensor_parallel_size, local_rank)
         self.num_layers = self.workers[0].num_hidden_layers
-        self.num_heads = _get_num_kv_heads(self.hf_config,
+        self.num_heads = kv_heads_per_rank(self.hf_config,
                                            tensor_parallel_size)
 
         # The KV pool FlexStore allocated on this GPU.
@@ -182,8 +174,6 @@ class SGLangRuntime:
         value_blocks = rebuild_cuda_tensor(torch.Tensor, **(kv_blocks[1]))
         assert key_blocks.is_cuda
         assert value_blocks.is_cuda
-        self.gpu_cache = (key_blocks, value_blocks)
-        self.num_gpu_blocks = key_blocks.shape[0]
         states = None
         if self.workers[0].linear_layer_ids:
             # Qwen3.5's linear-attention state, which FlexStore keeps like the KV blocks.
@@ -191,7 +181,7 @@ class SGLangRuntime:
             states = [rebuild_cuda_tensor(torch.Tensor, **meta)
                       for meta in self.tcp_client.recv_pyobj()]
         self.workers[0].set_cache(key_blocks, value_blocks, states)
-        logger.info(f"# GPU blocks: {self.num_gpu_blocks} from FlexStore")
+        logger.info(f"# GPU blocks: {key_blocks.shape[0]} from FlexStore")
 
     def pipeline_step(
         self,
@@ -377,7 +367,6 @@ class SGLangRuntime:
         batch_reqs = [[data[i], data[i + 1]]
                       for i in range(num_prompts, len(data), 2)]
 
-        num_requests = len(batch_reqs)
         num_blocks = (max_context_len + self.block_size - 1) // self.block_size
 
         multiple_of = 8
@@ -386,13 +375,9 @@ class SGLangRuntime:
         input_tensor_shape = (padded_num_tokens, )
         positions_shape = (padded_num_tokens, )
         context_lens_shape = (num_generation_tokens, )
-        if self.is_muxserve:
-            slot_mapping_shape = (num_tokens, self.num_layers, self.num_heads)
-            block_tables_shape = (self.num_layers, num_generation_tokens,
-                                  self.num_heads, num_blocks)
-        else:
-            slot_mapping_shape = (num_tokens, )
-            block_tables_shape = (num_generation_tokens, num_blocks)
+        slot_mapping_shape = (num_tokens, self.num_layers, self.num_heads)
+        block_tables_shape = (self.num_layers, num_generation_tokens,
+                              self.num_heads, num_blocks)
 
         device = torch.cuda.current_device()
         input_tensor = torch.empty(input_tensor_shape,

@@ -242,8 +242,6 @@ def main(args: argparse.Namespace):
     tcp_client.send_pyobj(["get_rank", local_rank])
     rank = tcp_client.recv_pyobj()
     os.environ["RANK"] = str(rank)
-    if args.pipeline_parallel_size != 1:
-        raise SystemExit("The SGLang engine runs pipeline_parallel_size 1")
 
     llm_runtime = SGLangRuntime(
         model_id=args.model_id,
