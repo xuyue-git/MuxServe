@@ -1,0 +1,19 @@
+# huggyllama/llama-13b alone on 2 GPUs, TP2, one replica (deployment = "llama-13b-tp2"): llama-13b.toml with
+# TP2 on GPUs 0-1. The KV fraction by the same rule as at TP4, with half the weights on each GPU:
+# (40 - 26 / 2 - 0.8 x 2 - 6) / 40. On a 40 GB GPU SGLang captures decode CUDA graphs up to
+# batch 32 at TP2 (160 at TP4); larger decode batches run without a graph.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.485
+
+[workloads]
+
+[[models]]
+name = "llama-13b"
+model = "/storage/crosspool-models/huggyllama/llama-13b"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "fp16"

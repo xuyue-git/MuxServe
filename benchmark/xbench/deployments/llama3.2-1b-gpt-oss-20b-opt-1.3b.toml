@@ -1,0 +1,39 @@
+# LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b on 4 GPUs
+# (deployment = "llama3.2-1b-gpt-oss-20b-opt-1.3b"): small + medium + small, three families in one KV pool. It
+# holds one dtype and head size, so all three run in BF16, FP16 checkpoints too. TP4 on GPUs 0-3,
+# MPS 100 / 40, max_num_seqs 16, as in llama-7b-13b-30b.toml. KV pool: (40 - 44.6 / 4 - 13) / 40.
+# 13 GB is what llama-7b-13b-30b.toml leaves beside its weights and KV (it ran 20 load
+# points); the paper's 0.8 x 2 x 3 + 6 x 3 = 22.8 GB, for 80 GB GPUs, is too much on 40 GB ones.
+num_gpus = 4
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.39625
+
+[workloads]
+
+[[models]]
+name = "llama-3.2-1b"
+model = "/storage/crosspool-models/LLM-Research/Llama-3.2-1B"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 40]
+model_dtype = "bf16"
+
+[[models]]
+name = "gpt-oss-20b"
+model = "/storage/crosspool-models/openai/gpt-oss-20b"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 40]
+model_dtype = "bf16"
+
+[[models]]
+name = "opt-1.3b"
+model = "/storage/crosspool-models/facebook/opt-1.3b"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 40]
+model_dtype = "bf16"
