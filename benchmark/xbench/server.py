@@ -77,12 +77,12 @@ CATALOG = SCRIPT.rsplit("/", 1)[0] + "/benches.toml"
 USER = getpass.getuser()
 MPS_DIR = f"/tmp/mxo-{USER}-mps"
 STATE = Path(MPS_DIR) / "server.json"
-READY = (b"MuxScheduler HTTP entry on", b"The server is fired up and ready to roll", b"Starting vLLM server on")
+READY = (b"MuxScheduler HTTP entry on", b"The server is fired up and ready to roll")
 MANUAL_HTTP_PORT = 18080
 # torch master, MuxScheduler, FlexStore (the HTTP port is xbench's, or MANUAL_HTTP_PORT).
 INTERNAL_PORTS = (39335, 29702, 33651)
 SERVER_PROCS = re.compile(r"muxserve\.launch|muxserve\.entrypoint|muxserve_server\.py|torch\.distributed\.launch"
-                          r"|sglang\.launch_server|sglang::|vllm\.entrypoints|VLLM::")
+                          r"|sglang\.launch_server|sglang::")
 
 # Paper Figure 5 grid on the default deployment: (alpha, rate scale, xbench case prefix, requests).
 # Same as benches.toml; the request counts are xbench's Poisson draws for the cases' seed 0.
@@ -190,25 +190,23 @@ def gpus_needed(yaml: str) -> int:
     return int(found[0])
 
 
-def plain_engine(yaml: str) -> str | None:
-    """engine = "sglang" or "vllm": an isolated deployment, the plain engine for one model, no MuxServe."""
-    found = re.search(r'^engine\s*=\s*"(sglang|vllm)"\s*$', Path(REPO, yaml).read_text(), re.M)
-    return found and found[1]
+def plain_engine(yaml: str) -> bool:
+    """engine = "sglang": an isolated deployment, plain SGLang for one model, no MuxServe."""
+    return re.search(r'^engine\s*=\s*"sglang"\s*$', Path(REPO, yaml).read_text(), re.M) is not None
 
 
-def plain_command(engine: str, python: str, yaml: str, port: int) -> list:
-    """The engine's own server for the deployment's one model: its defaults, plus the deployment's
-    engine_args = ["--flag", ...] (one line) if it has them."""
+def plain_command(python: str, yaml: str, port: int) -> list:
+    """python -m sglang.launch_server for the deployment's one model: SGLang's defaults, plus the
+    deployment's sglang_args = ["--flag", ...] (one line) if it has them."""
     text = Path(REPO, yaml).read_text()
     paths = re.findall(r'^\s*model\s*=\s*"([^"]+)"\s*$', text, re.M)
     tp = re.findall(r"^\s*tensor_parallel_size\s*=\s*(\d+)\s*$", text, re.M)
     if len(paths) != 1 or len(tp) != 1:
-        die(f"{yaml}: an isolated engine serves one model (one model and one tensor_parallel_size)")
-    extra = re.findall(r"^engine_args\s*=\s*(\[.*\])\s*$", text, re.M)
-    launch = (["sglang.launch_server", "--model-path", paths[0], "--tp-size", tp[0]] if engine == "sglang" else
-              ["vllm.entrypoints.cli.main", "serve", paths[0], "--tensor-parallel-size", tp[0]])
-    return [python, "-m", *launch, "--served-model-name", served_models(yaml)[0], "--host", "127.0.0.1",
-            "--port", str(port), *(json.loads(extra[0]) if extra else [])]
+        die(f"{yaml}: plain SGLang serves one model (one model and one tensor_parallel_size)")
+    extra = re.findall(r"^sglang_args\s*=\s*(\[.*\])\s*$", text, re.M)
+    return [python, "-m", "sglang.launch_server", "--model-path", paths[0], "--served-model-name",
+            served_models(yaml)[0], "--tp-size", tp[0], "--host", "127.0.0.1", "--port", str(port),
+            *(json.loads(extra[0]) if extra else [])]
 
 
 def find_point(deployment: str, alpha: float, scale: float) -> tuple:
@@ -505,11 +503,6 @@ def cmd_start(args: argparse.Namespace) -> int:
     models = served_models(yaml)
     settings = read_settings(args)
     python_env, cuda = settings["MUXSERVE_ENV"], settings["CUDA_HOME"]
-    plain = plain_engine(yaml)
-    if plain == "vllm":
-        python_env = settings.get("VLLM_ENV", "")
-        if not Path(python_env, "bin", "python").exists():
-            die(f"{yaml} runs in VLLM_ENV (benchmark/xbench/.env); '{python_env}' has no bin/python")
     state = read_state()
     if state and state.get("pid") and not args.dry_run and group_alive(state.get("pgid", state["pid"])):
         die(f"a server is already running: {state.get('version')} in {state.get('repo')} "
@@ -540,13 +533,13 @@ def cmd_start(args: argparse.Namespace) -> int:
                   f"{log_name(deployment, point)}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
     env = clean_env(python_env)
     engine_env(env, python_env, cuda)
-    if plain != "vllm":
-        fork_first(env, settings)
+    fork_first(env, settings)
     python = f"{python_env}/bin/python"
+    plain = plain_engine(yaml)
     if plain:  # no MPS; GPU indices: xbench leases UUIDs, which SGLang's custom all-reduce cannot read
         env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID",  # nvidia-smi's indices
                    CUDA_VISIBLE_DEVICES=",".join([row[0] for row in rows] or gpus))
-        command = plain_command(plain, python, yaml, port)
+        command = plain_command(python, yaml, port)
     else:
         env.update(MPS=MPS_DIR, CUDA_MPS_PIPE_DIRECTORY=f"{MPS_DIR}/nvidia-mps",
                    CUDA_MPS_LOG_DIRECTORY=f"{MPS_DIR}/nvidia-log", CUDA_VISIBLE_DEVICES=",".join(uuids),

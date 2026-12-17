@@ -4,7 +4,7 @@
 # fraction at TP2 with 4096; given here because 2048 alone would raise it (a larger KV pool).
 engine = "sglang"
 num_gpus = 2
-engine_args = ["--disable-custom-all-reduce", "--chunked-prefill-size", "2048", "--mem-fraction-static", "0.82"]
+sglang_args = ["--disable-custom-all-reduce", "--chunked-prefill-size", "2048", "--mem-fraction-static", "0.82"]
 
 [[models]]
 name = "qwen3-14b"
