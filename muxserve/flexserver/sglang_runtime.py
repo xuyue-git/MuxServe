@@ -75,7 +75,7 @@ class SGLangRuntime:
                  mps_percentage: int, max_num_seqs: int,
                  max_num_batched_tokens: int, local_rank: int,
                  tcp_client=None, runtime_profile: bool = False,
-                 is_prefill: bool = False) -> None:
+                 is_prefill: bool = False, dtype: str = "auto") -> None:
         logger.info("Initializing an SGLang LLM runtime with config: "
                     f"model_id={model_id}, model_name={model_name!r}, "
                     f"model={model!r}, "
@@ -119,7 +119,7 @@ class SGLangRuntime:
         # cache_alloc / free_cache go through FlexStore, as in the original)
         self.tcp_client = tcp_client
 
-        self._init_workers(model, tensor_parallel_size, local_rank)
+        self._init_workers(model, tensor_parallel_size, local_rank, dtype)
         self.num_layers = self.workers[0].num_hidden_layers
         self.num_heads = kv_heads_per_rank(self.hf_config,
                                            tensor_parallel_size)
@@ -155,13 +155,13 @@ class SGLangRuntime:
         logger.info("LLM Engine begins serving...")
 
     def _init_workers(self, model: str, tensor_parallel_size: int,
-                      local_rank: int):
+                      local_rank: int, dtype: str):
         self.workers = [
             SGLangWorker(model, self.model_name, tensor_parallel_size,
                          local_rank, self.tcp_client,
                          self.scheduler_config.max_num_batched_tokens,
                          decode_graphs=not self.is_prefill,
-                         prefill_graphs=self.is_prefill)
+                         prefill_graphs=self.is_prefill, dtype=dtype)
         ]
         self.tp_group = self.workers[0].tp_group
 

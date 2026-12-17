@@ -826,7 +826,7 @@ class SGLangWorker:
     def __init__(self, model_path: str, model_name: str,
                  tensor_parallel_size: int, local_rank: int, tcp_client,
                  max_num_batched_tokens: int, decode_graphs: bool = False,
-                 prefill_graphs: bool = False) -> None:
+                 prefill_graphs: bool = False, dtype: str = "auto") -> None:
         torch.cuda.set_device(local_rank)
         # torch.distributed.launch already serves the rendezvous store on
         # MASTER_ADDR:MASTER_PORT; SGLang joins it like the original (env://).
@@ -860,7 +860,8 @@ class SGLangWorker:
         # prefill) is SGLang's chunked prefill size, from which SGLang derives
         # its prefill CUDA-graph buckets. Each model group has its own
         # MASTER_PORT, so the ports derived from it never collide between groups.
-        server_args = ServerArgs(model_path=model_path, tp_size=tensor_parallel_size,
+        server_args = ServerArgs(model_path=model_path, dtype=dtype,
+                                 tp_size=tensor_parallel_size,
                                  chunked_prefill_size=max_num_batched_tokens,
                                  port=master_port + 1000, nccl_port=master_port)
         server_args.resolve_once()

@@ -204,7 +204,10 @@ class MuxScheduler:
                         job_config.max_num_seqs,
                         is_prefill=is_prefill,
                         ray_address=ray_address,
-                        schedule_approach=self.muxserve_config.schedule_approach)
+                        schedule_approach=self.muxserve_config.schedule_approach,
+                        # SGLang builds the model in the dtype FlexStore holds it in
+                        # (model_dtype), also when the checkpoint has another one.
+                        dtype=str(job_config.model_dtype).removeprefix("torch."))
                     cluster_id += 1
                 self.processes[mps_percentage][model_name][dp_rank] = (proc,
                                                                        port)

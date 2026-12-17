@@ -255,6 +255,7 @@ def main(args: argparse.Namespace):
         mps_percentage=args.mps_percentage,
         max_num_seqs=args.max_num_seqs,
         max_num_batched_tokens=args.max_num_batched_tokens,
+        dtype=args.dtype,
         local_rank=local_rank,
         tcp_client=tcp_client,
         runtime_profile=args.runtime_profile,
@@ -285,6 +286,7 @@ if __name__ == '__main__':
     parser.add_argument("--swap-space", type=float, default=4)
     parser.add_argument("--max-num-batched-tokens", type=int, default=2048)
     parser.add_argument("--max-num-seqs", type=int, default=256)
+    parser.add_argument("--dtype", type=str, default="auto")
     parser.add_argument("--flexstore-port", type=int, required=True)
     parser.add_argument("--workload-file", type=str, default=None)
     parser.add_argument("--mps-percentage", type=int, required=True)

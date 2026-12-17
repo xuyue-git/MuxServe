@@ -28,7 +28,8 @@ def launch_flexserver_process(model_id,
                               ray_address=None,
                               runtime_profile=False,
                               logfile=None,
-                              schedule_approach=None):
+                              schedule_approach=None,
+                              dtype="auto"):
     prefill_option = "--is-prefill" if is_prefill else ""
     split_option = f"--split-by-model {split_by_model}" if split_by_model else ""
     runtime_profile_option = "--runtime-profile" if runtime_profile else ""
@@ -47,7 +48,7 @@ def launch_flexserver_process(model_id,
           f"--max-num-seqs {max_num_seqs} " \
           f"--flexstore-port {flexstore_port} --workload-file {workload_file} " \
           f"--mps-percentage {mps_percentage} {prefill_option} {split_option} " \
-          f"{runtime_profile_option} "
+          f"{runtime_profile_option} --dtype {dtype} "
 
     proc_env = copy.deepcopy(os.environ)
     # proc_env["CUDA_VISIBLE_DEVICES"] = ",".join([str(g) for g in placement])
