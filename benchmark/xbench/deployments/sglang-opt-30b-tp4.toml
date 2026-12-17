@@ -1,0 +1,10 @@
+# facebook/opt-30b alone with plain SGLang on 4 GPUs, TP4 (deployment = "sglang-opt-30b-tp4"):
+# an isolated deployment, no MuxServe and no MPS. server.py starts python -m sglang.launch_server
+# (the same environment and SGLang fork as the baseline), everything else SGLang's default.
+engine = "sglang"
+num_gpus = 4
+
+[[models]]
+name = "opt-30b"
+model = "/storage/crosspool-models/facebook/opt-30b"
+tensor_parallel_size = 4

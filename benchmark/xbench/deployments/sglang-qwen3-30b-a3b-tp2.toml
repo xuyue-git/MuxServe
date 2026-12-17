@@ -1,0 +1,10 @@
+# Qwen/Qwen3-30B-A3B alone with plain SGLang on 2 GPUs, TP2 (deployment = "sglang-qwen3-30b-a3b-tp2"):
+# an isolated deployment, no MuxServe and no MPS. server.py starts python -m sglang.launch_server
+# (the same environment and SGLang fork as the baseline), everything else SGLang's default.
+engine = "sglang"
+num_gpus = 2
+
+[[models]]
+name = "qwen3-30b-a3b"
+model = "/storage/crosspool-models/Qwen/Qwen3-30B-A3B"
+tensor_parallel_size = 2

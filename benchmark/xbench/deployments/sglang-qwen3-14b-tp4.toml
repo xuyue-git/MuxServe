@@ -1,0 +1,10 @@
+# Qwen/Qwen3-14B alone with plain SGLang on 4 GPUs, TP4 (deployment = "sglang-qwen3-14b-tp4"):
+# an isolated deployment, no MuxServe and no MPS. server.py starts python -m sglang.launch_server
+# (the same environment and SGLang fork as the baseline), everything else SGLang's default.
+engine = "sglang"
+num_gpus = 4
+
+[[models]]
+name = "qwen3-14b"
+model = "/storage/crosspool-models/Qwen/Qwen3-14B"
+tensor_parallel_size = 4

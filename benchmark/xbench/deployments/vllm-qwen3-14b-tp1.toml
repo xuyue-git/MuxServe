@@ -1,0 +1,11 @@
+# Qwen/Qwen3-14B alone with plain vLLM on 1 GPU, TP1 (deployment = "vllm-qwen3-14b-tp1"):
+# an isolated deployment, no MuxServe and no MPS. server.py starts vllm serve from VLLM_ENV (.env),
+# with the engine settings of the ServerlessLLM cases.
+engine = "vllm"
+num_gpus = 1
+engine_args = ["--gpu-memory-utilization", "0.90", "--max-model-len", "2048", "--max-num-seqs", "512", "--max-num-batched-tokens", "2048", "--no-enable-prefix-caching"]
+
+[[models]]
+name = "qwen3-14b"
+model = "/storage/crosspool-models/Qwen/Qwen3-14B"
+tensor_parallel_size = 1

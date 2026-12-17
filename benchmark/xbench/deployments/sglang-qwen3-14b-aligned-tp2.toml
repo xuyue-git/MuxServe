@@ -1,0 +1,12 @@
+# Qwen/Qwen3-14B alone with plain SGLang on 2 GPUs, TP2 (deployment = "sglang-qwen3-14b-aligned-tp2"):
+# sglang-qwen3-14b-tp2.toml with two settings as MuxServe has them: the TP all-reduce over NCCL and at
+# most 2048 prompt tokens per prefill (SGLang's default here: 4096). 0.82 is SGLang's own memory
+# fraction at TP2 with 4096; given here because 2048 alone would raise it (a larger KV pool).
+engine = "sglang"
+num_gpus = 2
+engine_args = ["--disable-custom-all-reduce", "--chunked-prefill-size", "2048", "--mem-fraction-static", "0.82"]
+
+[[models]]
+name = "qwen3-14b"
+model = "/storage/crosspool-models/Qwen/Qwen3-14B"
+tensor_parallel_size = 2
