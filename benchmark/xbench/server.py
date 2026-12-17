@@ -209,10 +209,11 @@ def plain_command(python: str, yaml: str, port: int) -> list:
             *(json.loads(extra[0]) if extra else [])]
 
 
-def find_point(deployment: str, alpha: float, scale: float) -> tuple:
+def find_point(deployment: str, alpha: float, scale: float, lengths: tuple = ()) -> tuple:
     """(alpha, rate scale, xbench case prefix, requests). On the default deployment the point must be
-    one of the 20 Figure 5 points; on another one any alpha >= 0 and rate scale > 0 (no case known)."""
-    if deployment != DEFAULT_DEPLOYMENT:
+    one of the 20 Figure 5 points; on another one, or for a case with fixed lengths (never a
+    Figure 5 one), any alpha >= 0 and rate scale > 0 (no case known)."""
+    if deployment != DEFAULT_DEPLOYMENT or lengths:
         if alpha < 0 or scale <= 0:
             die(f"alpha {alpha:g} must not be negative and rate scale {scale:g} must be positive")
         return (alpha, scale, None, None)
@@ -241,7 +242,7 @@ def settings_point(path: str) -> tuple:
             f"prompt_len and output_len")
     if len(lengths) not in (0, 2) or any(n <= 0 for n in lengths):
         die(f"--settings {path}: prompt_len and output_len go together, as positive token counts")
-    return deployment, find_point(deployment, alpha, scale), lengths
+    return deployment, find_point(deployment, alpha, scale, lengths), lengths
 
 
 def log_name(deployment: str, point: tuple) -> str:
