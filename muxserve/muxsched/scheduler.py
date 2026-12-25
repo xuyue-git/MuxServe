@@ -946,7 +946,7 @@ class MuxScheduler:
 
         if has_prefill_to_schedule and not prefill_in_exec:
             await asyncio.sleep(0 if status is None else 0.0001)
-            return prefill_in_exec, has_prefill_to_schedule, last_sched_time, last_warn_time
+            return status, prefill_in_exec, last_sched_time, last_warn_time
 
         scheduled_model_id = self._running_decoding_model_id
 
@@ -966,7 +966,7 @@ class MuxScheduler:
                     logger.info(f"Unfinished requests: {sorted(self.counter)}")
         self._running_decoding_model_id = scheduled_model_id
 
-        return prefill_in_exec, has_prefill_to_schedule, last_sched_time, last_warn_time
+        return status, prefill_in_exec, last_sched_time, last_warn_time
 
     def warn_log(self, last_sched_tick, last_warn_tick, status, model,
                  prefill):
