@@ -1,0 +1,18 @@
+# google/gemma-4-E2B-it alone on 4 GPUs, TP4 (deployment = "gemma4-e2b-tp4"): gemma4-e2b.toml with TP4, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 6 - 0.8 x 2 - 8) / 40.
+# Its embeddings and one KV head are on every GPU.
+num_gpus = 4
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.61
+
+[workloads]
+
+[[models]]
+name = "gemma4-e2b"
+model = "/storage/crosspool-models/google/gemma-4-E2B-it"
+tensor_parallel_size = 4
+pipeline_parallel_size = 1
+placement = [[0, 1, 2, 3]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

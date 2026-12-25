@@ -1,0 +1,18 @@
+# Qwen/Qwen3.5-9B alone on 2 GPUs, TP2 (deployment = "qwen3.5-9b-tp2"): qwen3.5-9b.toml with TP2, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 18 / 2 - 0.8 x 2 - 6) / 40.
+# 512 linear-attention state slots (1024 at TP4) take 13.2 GB of the pool.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.585
+
+[workloads]
+
+[[models]]
+name = "qwen3.5-9b"
+model = "/storage/crosspool-models/Qwen/Qwen3.5-9B"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

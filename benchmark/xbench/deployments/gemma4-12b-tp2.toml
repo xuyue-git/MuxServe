@@ -1,0 +1,18 @@
+# google/gemma-4-12B-it alone on 2 GPUs, TP2 (deployment = "gemma4-12b-tp2"): gemma4-12b.toml with TP2, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 12 - 0.8 x 2 - 8) / 40.
+# Its embeddings are on every GPU.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.46
+
+[workloads]
+
+[[models]]
+name = "gemma4-12b"
+model = "/storage/crosspool-models/google/gemma-4-12B-it"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

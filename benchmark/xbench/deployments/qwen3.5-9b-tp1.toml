@@ -1,0 +1,19 @@
+# Qwen/Qwen3.5-9B alone on 1 GPU, TP1 (deployment = "qwen3.5-9b-tp1"): qwen3.5-9b.toml with TP1, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 18 - 0.8 x 2 - 6) / 40.
+# Without MuxServe: the 24 requests MuxServe's pool holds need 24 x 5 state slots in SGLang.
+sglang_args = ["--max-mamba-cache-size", "120"]
+num_gpus = 1
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.36
+
+[workloads]
+
+[[models]]
+name = "qwen3.5-9b"
+model = "/storage/crosspool-models/Qwen/Qwen3.5-9B"
+tensor_parallel_size = 1
+pipeline_parallel_size = 1
+placement = [[0]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

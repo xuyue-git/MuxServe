@@ -1,0 +1,17 @@
+# LLM-Research/Meta-Llama-3.1-8B alone on 1 GPU, TP1 (deployment = "llama3.1-8b-tp1"): llama3.1-8b.toml with TP1, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 16 - 0.8 x 2 - 6) / 40.
+num_gpus = 1
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.41
+
+[workloads]
+
+[[models]]
+name = "llama-3.1-8b"
+model = "/storage/crosspool-models/LLM-Research/Meta-Llama-3.1-8B"
+tensor_parallel_size = 1
+pipeline_parallel_size = 1
+placement = [[0]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

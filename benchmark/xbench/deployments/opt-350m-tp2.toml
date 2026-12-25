@@ -1,0 +1,17 @@
+# facebook/opt-350m alone on 2 GPUs, TP2 (deployment = "opt-350m-tp2"): opt-350m.toml with TP2, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 0.7 / 2 - 0.8 x 2 - 6) / 40.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.80125
+
+[workloads]
+
+[[models]]
+name = "opt-350m"
+model = "/storage/crosspool-models/facebook/opt-350m"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "fp16"

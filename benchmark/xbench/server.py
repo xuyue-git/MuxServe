@@ -190,30 +190,34 @@ def gpus_needed(yaml: str) -> int:
     return int(found[0])
 
 
-def plain_engine(yaml: str) -> bool:
-    """engine = "sglang": an isolated deployment, plain SGLang for one model, no MuxServe."""
-    return re.search(r'^engine\s*=\s*"sglang"\s*$', Path(REPO, yaml).read_text(), re.M) is not None
-
-
-def plain_command(python: str, yaml: str, port: int) -> list:
-    """python -m sglang.launch_server for the deployment's one model: SGLang's defaults, plus the
-    deployment's sglang_args = ["--flag", ...] (one line) if it has them."""
+def plain_commands(python: str, yaml: str, ports: list, lengths: tuple, tokens: int) -> list:
+    """A deployment without MuxServe (the case's sglang_tokens): one python -m sglang.launch_server
+    per model on the same GPUs, in the deployment's dtypes, each with a KV cache of that many tokens.
+    The rest is SGLang's default but for the TP all-reduce (NCCL, as MuxServe's engine runs it) and
+    the deployment's sglang_args = ["--flag", ...] (one line) if it has them."""
     text = Path(REPO, yaml).read_text()
     paths = re.findall(r'^\s*model\s*=\s*"([^"]+)"\s*$', text, re.M)
     tp = re.findall(r"^\s*tensor_parallel_size\s*=\s*(\d+)\s*$", text, re.M)
-    if len(paths) != 1 or len(tp) != 1:
-        die(f"{yaml}: plain SGLang serves one model (one model and one tensor_parallel_size)")
+    dtypes = re.findall(r'^\s*model_dtype\s*=\s*"(fp16|bf16)"\s*$', text, re.M)
     extra = re.findall(r"^sglang_args\s*=\s*(\[.*\])\s*$", text, re.M)
-    return [python, "-m", "sglang.launch_server", "--model-path", paths[0], "--served-model-name",
-            served_models(yaml)[0], "--tp-size", tp[0], "--host", "127.0.0.1", "--port", str(port),
-            *(json.loads(extra[0]) if extra else [])]
+    commands = [[python, "-m", "sglang.launch_server", "--model-path", path, "--served-model-name",
+                 name, "--tp-size", size, "--host", "127.0.0.1", "--port", str(port),
+                 "--disable-custom-all-reduce", *(json.loads(extra[0]) if extra else []),
+                 "--dtype", {"fp16": "float16", "bf16": "bfloat16"}[dtype],
+                 "--max-total-tokens", str(tokens), "--mem-fraction-static", "0.95"]  # tokens is the limit
+                for path, name, size, port, dtype in zip(paths, served_models(yaml), tp, ports, dtypes, strict=True)]
+    if lengths:  # as many requests as the cache holds: SGLang sets memory aside for 2048 or more
+        for command in commands:
+            command += ["--max-running-requests", str(tokens // lengths[0])]
+    commands.reverse()  # start with the last model, the largest where sizes differ: it needs the most free memory
+    return commands
 
 
-def find_point(deployment: str, alpha: float, scale: float, lengths: tuple = ()) -> tuple:
+def find_point(deployment: str, alpha: float, scale: float, free: bool = False) -> tuple:
     """(alpha, rate scale, xbench case prefix, requests). On the default deployment the point must be
-    one of the 20 Figure 5 points; on another one, or for a case with fixed lengths (never a
-    Figure 5 one), any alpha >= 0 and rate scale > 0 (no case known)."""
-    if deployment != DEFAULT_DEPLOYMENT or lengths:
+    one of the 20 Figure 5 points; on another one, or for a case with fixed lengths or without
+    MuxServe (free: never a Figure 5 one), any alpha >= 0 and rate scale > 0 (no case known)."""
+    if deployment != DEFAULT_DEPLOYMENT or free:
         if alpha < 0 or scale <= 0:
             die(f"alpha {alpha:g} must not be negative and rate scale {scale:g} must be positive")
         return (alpha, scale, None, None)
@@ -225,24 +229,29 @@ def find_point(deployment: str, alpha: float, scale: float, lengths: tuple = ())
 
 
 def settings_point(path: str) -> tuple:
-    """(deployment, point, lengths) from xbench's --settings file: the case's launch_settings
+    """(deployment, point, lengths, tokens) from xbench's --settings file: the case's launch_settings
     {deployment (optional, default DEFAULT_DEPLOYMENT), alpha, rate_scale, prompt_len and
-    output_len (optional, together: the requests' lengths for ADBS)}."""
+    output_len (optional, together: the requests' lengths for ADBS), sglang_tokens (optional: the
+    deployment's models without MuxServe, see plain_commands)}."""
     try:
         values = json.loads(Path(path).read_text())
-        extra = sorted(set(values) - {"deployment", "alpha", "rate_scale", "prompt_len", "output_len"})
+        extra = sorted(set(values) - {"deployment", "alpha", "rate_scale", "prompt_len", "output_len",
+                                      "sglang_tokens"})
         alpha, scale = float(values["alpha"]), float(values["rate_scale"])
         deployment = values.get("deployment", DEFAULT_DEPLOYMENT)
         lengths = tuple(int(values[k]) for k in ("prompt_len", "output_len") if k in values)
+        tokens = int(values["sglang_tokens"]) if "sglang_tokens" in values else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         die(f"--settings {path}: launch_settings must be {{deployment (optional), alpha, rate_scale}} "
             f"({error!r})")
     if extra:
         die(f"--settings {path}: unknown launch_settings {extra}; only deployment, alpha, rate_scale, "
-            f"prompt_len and output_len")
+            f"prompt_len, output_len and sglang_tokens")
     if len(lengths) not in (0, 2) or any(n <= 0 for n in lengths):
         die(f"--settings {path}: prompt_len and output_len go together, as positive token counts")
-    return deployment, find_point(deployment, alpha, scale, lengths), lengths
+    if tokens is not None and tokens <= 0:
+        die(f"--settings {path}: sglang_tokens must be a positive token count")
+    return deployment, find_point(deployment, alpha, scale, bool(lengths or tokens)), lengths, tokens
 
 
 def log_name(deployment: str, point: tuple) -> str:
@@ -253,8 +262,9 @@ def log_name(deployment: str, point: tuple) -> str:
     return f"{deployment}-a{point[0]}-s{point[1]}"
 
 
-def hosted_port(bindings: list, yaml: str) -> int:
-    """xbench's --model MODEL@URL, one per served model: all of them on one 127.0.0.1 listener."""
+def hosted_ports(bindings: list, yaml: str, shared: bool) -> list:
+    """The port of each served model, from xbench's --model MODEL@URL: all of them on one 127.0.0.1
+    listener (shared), or one listener per model."""
     urls = {}
     for binding in bindings:
         model, sep, url = binding.partition("@")
@@ -264,14 +274,17 @@ def hosted_port(bindings: list, yaml: str) -> int:
     models = served_models(yaml)
     if sorted(urls) != sorted(models):
         die(f"xbench asked for {sorted(urls)}; {yaml} serves {list(models)}")
-    if len(set(urls.values())) != 1:
-        die(f"the models share one HTTP listener; xbench gave {sorted(set(urls.values()))}")
-    url = next(iter(urls.values()))
-    address = urlsplit(url)
-    if address.scheme != "http" or address.hostname != "127.0.0.1" or not address.port \
-            or address.path not in ("", "/"):
-        die(f"expected http://127.0.0.1:PORT from xbench, got {url}")
-    return address.port
+    if len(set(urls.values())) != (1 if shared else len(models)):
+        die(f"the models need {'one shared HTTP listener' if shared else 'one HTTP listener each'}; "
+            f"xbench gave {sorted(set(urls.values()))}")
+    ports = []
+    for url in (urls[model] for model in models):
+        address = urlsplit(url)
+        if address.scheme != "http" or address.hostname != "127.0.0.1" or not address.port \
+                or address.path not in ("", "/"):
+            die(f"expected http://127.0.0.1:PORT from xbench, got {url}")
+        ports.append(address.port)
+    return ports
 
 
 def gpu_rows(gpus: list) -> list:
@@ -451,12 +464,12 @@ def ready_banner(what: str, gpus: list, port: int, models: tuple) -> None:
           f"Stop: Ctrl-C here, or uv run {SCRIPT} stop\n{line}\n", flush=True)
 
 
-def write_commands_record(command: list, environment: dict) -> None:
-    """launch/commands.json in xbench's working directory: the command for xbench's records."""
+def write_commands_record(commands: list, environment: dict) -> None:
+    """launch/commands.json in xbench's working directory: the commands for xbench's records."""
     try:
         Path("launch").mkdir(exist_ok=True)
         Path("launch", "commands.json").write_text(
-            json.dumps({"commands": [{"argv": command, "environment": environment}]}))
+            json.dumps({"commands": [{"argv": command, "environment": environment} for command in commands]}))
     except OSError as error:
         say(f"launch/commands.json not written ({error})")
 
@@ -465,9 +478,10 @@ def cmd_requirements(args: argparse.Namespace) -> int:
     """xbench's first call: the GPUs and HTTP listeners the server needs, as JSON on stdout."""
     global MESSAGES
     MESSAGES = sys.stderr
-    deployment = settings_point(args.settings)[0] if args.settings else DEFAULT_DEPLOYMENT
+    deployment, _, _, tokens = settings_point(args.settings) if args.settings else (DEFAULT_DEPLOYMENT, None, (), None)
     yaml = deployment_yaml(deployment)
-    print(json.dumps({"device_count": gpus_needed(yaml), "listeners": [list(served_models(yaml))]}),
+    models = list(served_models(yaml))
+    print(json.dumps({"device_count": gpus_needed(yaml), "listeners": [[m] for m in models] if tokens else [models]}),
           flush=True)
     return 0
 
@@ -481,10 +495,10 @@ def cmd_start(args: argparse.Namespace) -> int:
                 "are for starting by hand")
         if not args.settings:
             die("--settings is missing: the case's launch_settings {deployment, alpha, rate_scale}")
-        deployment, point, lengths = settings_point(args.settings)
+        deployment, point, lengths, tokens = settings_point(args.settings)
         yaml = deployment_yaml(deployment)
         need = gpus_needed(yaml)
-        port = hosted_port(args.model, yaml)
+        ports = hosted_ports(args.model, yaml, shared=not tokens)
         gpus = [g.strip() for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g.strip()]
         if len(gpus) != need:
             die(f"xbench leased {len(gpus)} GPUs (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '')}); "
@@ -495,12 +509,15 @@ def cmd_start(args: argparse.Namespace) -> int:
         deployment = args.deployment or DEFAULT_DEPLOYMENT
         yaml = deployment_yaml(deployment)
         need = gpus_needed(yaml)
-        port = MANUAL_HTTP_PORT
+        ports = [MANUAL_HTTP_PORT]
         point = find_point(deployment, args.alpha, args.rate_scale)
-        lengths = ()
+        lengths, tokens = (), None
         gpus = [g.strip() for g in args.gpus.split(",") if g.strip()]
         if len(gpus) != need or not all(g.isdigit() for g in gpus):
             die(f"--gpus needs {need} GPU indices, e.g. 0,1,2,3 ({yaml}: num_gpus {need}); got {args.gpus}")
+    port = ports[0]
+    if tokens:
+        deployment = f"sglang-{deployment}"  # in the names of the log directory and the messages
     models = served_models(yaml)
     settings = read_settings(args)
     python_env, cuda = settings["MUXSERVE_ENV"], settings["CUDA_HOME"]
@@ -536,15 +553,14 @@ def cmd_start(args: argparse.Namespace) -> int:
     engine_env(env, python_env, cuda)
     fork_first(env, settings)
     python = f"{python_env}/bin/python"
-    plain = plain_engine(yaml)
-    if plain:  # no MPS; GPU indices: xbench leases UUIDs, which SGLang's custom all-reduce cannot read
-        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID",  # nvidia-smi's indices
-                   CUDA_VISIBLE_DEVICES=",".join([row[0] for row in rows] or gpus))
-        command = plain_command(python, yaml, port)
+    env.update(CUDA_MPS_PIPE_DIRECTORY=f"{MPS_DIR}/nvidia-mps", CUDA_MPS_LOG_DIRECTORY=f"{MPS_DIR}/nvidia-log",
+               CUDA_VISIBLE_DEVICES=",".join(uuids))
+    if tokens:
+        commands = plain_commands(python, yaml, ports, lengths, tokens)
+        if len(commands) > 1:  # SGLang refuses GPUs whose free memory differs by 10 %: each engine
+            env["SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK"] = "0"  # takes 0.15 GB more on two of the four
     else:
-        env.update(MPS=MPS_DIR, CUDA_MPS_PIPE_DIRECTORY=f"{MPS_DIR}/nvidia-mps",
-                   CUDA_MPS_LOG_DIRECTORY=f"{MPS_DIR}/nvidia-log", CUDA_VISIBLE_DEVICES=",".join(uuids),
-                   VLLM_PROC_LOG=str(logdir / "proc"))
+        env.update(MPS=MPS_DIR, VLLM_PROC_LOG=str(logdir / "proc"))
         command = [python, "-m", "muxserve.launch", "--nproc_per_node", str(need), "--master-port",
                    str(INTERNAL_PORTS[0]), yaml, "--server-port", str(INTERNAL_PORTS[1]), "--flexstore-port",
                    str(INTERNAL_PORTS[2]), "--mps-dir", MPS_DIR, "--schedule-approach", "adbs",
@@ -552,6 +568,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                    "--alpha", repr(point[0]), "--rate-scale", repr(point[1])]
         if lengths:
             command += ["--prompt-len", str(lengths[0]), "--output-len", str(lengths[1])]
+        commands = [command]
     changed = {k: v for k, v in env.items() if os.environ.get(k) != v}
     removed = sorted(k for k in os.environ if k not in env)
     case = f" {point[2]}" if point[2] else ""
@@ -562,7 +579,7 @@ def cmd_start(args: argparse.Namespace) -> int:
               f"GPUs {','.join(gpus)}\ncwd {REPO}\n"
               + "".join(f"export {k}={v}\n" for k, v in sorted(changed.items()))
               + "".join(f"unset {k}\n" for k in removed)
-              + " ".join(command) + "\n" + versions_text())
+              + "".join(" ".join(command) + "\n" for command in commands) + versions_text())
     if args.dry_run:
         print(record, end="")
         say(f"dry run: nothing started; ports in use: {busy or 'none'}; extensions missing: "
@@ -573,13 +590,12 @@ def cmd_start(args: argparse.Namespace) -> int:
     STATE.parent.mkdir(exist_ok=True)
     (logdir / "command.txt").write_text(record)
     if hosted:
-        write_commands_record(command, changed)
-    if not plain:
-        Path(env["CUDA_MPS_PIPE_DIRECTORY"]).mkdir(parents=True, exist_ok=True)
-        Path(env["CUDA_MPS_LOG_DIRECTORY"]).mkdir(parents=True, exist_ok=True)
-        if mps(env, "-d") != 0:
-            die(f"could not start the MPS daemon in {MPS_DIR} (still running from before?). "
-                f"Run: uv run {SCRIPT} stop")
+        write_commands_record(commands, changed)
+    Path(env["CUDA_MPS_PIPE_DIRECTORY"]).mkdir(parents=True, exist_ok=True)
+    Path(env["CUDA_MPS_LOG_DIRECTORY"]).mkdir(parents=True, exist_ok=True)
+    if mps(env, "-d") != 0:
+        die(f"could not start the MPS daemon in {MPS_DIR} (still running from before?). "
+            f"Run: uv run {SCRIPT} stop")
     signals_seen = []
     try:
         check = subprocess.run([python, "-c", "import importlib.util, os, torch; n = torch.cuda.device_count(); "
@@ -588,15 +604,19 @@ def cmd_start(args: argparse.Namespace) -> int:
         if check.returncode != 0:
             raise SystemExit(f"the server environment does not see {need} GPUs")
         catch_signals(signals_seen)
-        log = open(logdir / "server.log", "wb")
+
+        def launch(command: list, log_path: Path) -> subprocess.Popen:
+            return subprocess.Popen(command, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=open(log_path, "wb"), stderr=subprocess.STDOUT,
+                                    start_new_session=not hosted,
+                                    # Ctrl-C must stop it even when this launcher was started with
+                                    # SIGINT ignored (nohup / a background job).
+                                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+
         # By hand the server gets its own process group, which Ctrl-C and `stop` signal. Under
         # xbench it stays in this launcher's group: xbench requires the HTTP listener there and
         # stops the whole group itself.
-        server = subprocess.Popen(command, cwd=REPO, env=env, stdin=subprocess.DEVNULL, stdout=log,
-                                  stderr=subprocess.STDOUT, start_new_session=not hosted,
-                                  # Ctrl-C must stop it even when this launcher was started with
-                                  # SIGINT ignored (nohup / a background job).
-                                  preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        server = launch(commands[0], logdir / "server.log")
     except BaseException:
         quit_mps_if_unused()
         raise
@@ -608,17 +628,30 @@ def cmd_start(args: argparse.Namespace) -> int:
                                  "pgid": group, "hosted": hosted, "log": str(logdir),
                                  "deployment": deployment, "alpha": point[0], "rate_scale": point[1]}))
     say(f"{VERSION} server started (pid {server.pid}, {started_by}); log {logdir.relative_to(REPO)}/server.log")
-    return supervise(server, logdir / "server.log", what, gpus, port, hosted, signals_seen, models)
+    servers, log_paths = [server], [logdir / "server.log"]
+    for command in commands[1:]:  # one after another: each sizes its cache by the memory it finds free
+        while servers[-1].poll() is None and not signals_seen and READY[1] not in log_paths[-1].read_bytes():
+            time.sleep(1)
+        if servers[-1].returncode is not None or signals_seen:
+            break
+        log_paths.append(logdir / f"server-{len(servers) + 1}.log")
+        servers.append(launch(command, log_paths[-1]))
+        say(f"server {len(servers)} of {len(commands)} started (pid {servers[-1].pid}); log {log_paths[-1].name}")
+    return supervise(servers, log_paths, what, gpus, port, hosted, signals_seen, models)
 
 
-def supervise(server: subprocess.Popen, log_path: Path, what: str, gpus: list, port: int,
+def supervise(servers: list, log_paths: list, what: str, gpus: list, port: int,
               hosted: bool, signals_seen: list, models: tuple) -> int:
     tail = {"text": b"", "ready": False}
-    log = open(log_path, "rb")
+    server, log_path = servers[0], log_paths[0]
+    logs = [open(path, "rb") for path in log_paths]
 
     def pump() -> None:
-        server.poll()  # reaps the main process, so the group check sees only live processes
-        chunk = log.read()
+        for each in servers:
+            each.poll()  # reaps the main process, so the group check sees only live processes
+        for earlier in logs[:-1]:
+            sys.stdout.buffer.write(earlier.read())
+        chunk = logs[-1].read()
         if not chunk:
             return
         try:
@@ -635,14 +668,15 @@ def supervise(server: subprocess.Popen, log_path: Path, what: str, gpus: list, p
                 ready_banner(what, gpus, port, models)
         tail["text"] = text[-200:]
 
-    while server.poll() is None and not signals_seen:
+    while all(each.poll() is None for each in servers) and not signals_seen:
         pump()
         time.sleep(0.5)
     pump()
+    exited = next((each for each in servers if each.returncode is not None), server)
     if signals_seen:
         say("stopping the server")
-    elif server.returncode is not None:
-        say(f"main process exited (code {server.returncode}); stopping the rest of the server")
+    elif exited.returncode is not None:
+        say(f"main process exited (code {exited.returncode}); stopping the rest of the server")
     if hosted:
         # xbench's SIGTERM reached every process of this group at once, and xbench sends SIGKILL
         # 30 s later; the MPS daemon is outside the group and would be left. Wait for the server,
@@ -660,7 +694,7 @@ def supervise(server: subprocess.Popen, log_path: Path, what: str, gpus: list, p
     if state and state.get("pid") == server.pid:
         STATE.unlink(missing_ok=True)
     say(f"stopped. Logs: {log_path.parent}")
-    code = server.returncode
+    code = exited.returncode
     return 1 if code is None else 128 - code if code < 0 else code  # killed by signal N -> 128 + N
 
 

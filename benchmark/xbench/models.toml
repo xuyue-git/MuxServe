@@ -91,7 +91,7 @@ sampling = { temperature = 0.0, ignore_eos = true }
 # every case gets the same requests' shape (CrossPool's 4:1 input:output; within the 2048-token cap).
 # One case per model alone (its deployments/<name>.toml, KV pool by the paper's rule):
 #   serial: one request at a time (max_inflight 1), about 32 requests: the lowest latency.
-# Throughput under load, alone and mixed, is measured with Poisson arrivals: poisson.toml. prompt_len /
+# Throughput under load, alone and mixed, is measured with Poisson arrivals: the last part. prompt_len /
 # output_len give ADBS the requests' real length (the paper's workloads give it theirs; without
 # them it assumes ShareGPT's 416).
 
@@ -514,6 +514,2982 @@ duration_seconds = 0.32
 rates = { "google/gemma-4-E2B-it" = 100.0 }
 
 [[serving_cases.60343fd2-8e99-4c4d-b0ae-83b0c7f40db6.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# === Poisson arrivals, one load (2026-12-22) =========================================================
+# Each model gets 300 requests (random 512-token prompt, 128 output tokens, greedy, EOS ignored) at 25 %
+# of its own maximum throughput on MuxServe (TP4 burst; gemma-4-E2B on 1 GPU), at most 512 in flight.
+# The arrival window ends between the 300th and the 301st request of the seed, so its length differs
+# by model. Same model, rate, seed and window: every system and TP size gets the same requests.
+#
+# 1. plain SGLang alone (no MuxServe), TP1 / TP2 / TP4: 19 models, no TP1 for the 30B ones. As on MuxServe:
+#    MPS, the all-reduce over NCCL, a KV cache for as many requests (sglang_tokens)
+# 2. MuxServe alone, TP1 / TP2 / TP4: the same models (gpt-oss-20b TP1 does not start: too big for one GPU)
+# 3. 3 models together on MuxServe TP4, 7 combinations: every model at the same rate, 25 % of what
+#    serving each alone in turn would take, over 300 / rate seconds (about 300 requests per model);
+#    and at a low rate, one request in 30 s per model over 600 s (about 20 per model): idle models, so
+#    ServerlessLLM has to swap them.
+# 4. the same 7 combinations at 25 % without MuxServe: one plain SGLang per model on the same 4 GPUs, set as in 1
+
+# --- Qwen/Qwen3-14B, plain SGLang TP1, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.a73f78eb-e271-43c9-85bb-41916f0e89b3]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-14B alone on 1 GPU (TP1): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 28248 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a73f78eb-e271-43c9-85bb-41916f0e89b3.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.a73f78eb-e271-43c9-85bb-41916f0e89b3.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B, plain SGLang TP2, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.1645797f-1699-4a6f-89e8-fafa034c56ae]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-14B alone on 2 GPUs (TP2): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 238824 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.1645797f-1699-4a6f-89e8-fafa034c56ae.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.1645797f-1699-4a6f-89e8-fafa034c56ae.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B, plain SGLang TP4, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.1804f78f-c66d-4031-b325-1bf8a7413be1]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-14B alone on 4 GPUs (TP4): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 659334 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.1804f78f-c66d-4031-b325-1bf8a7413be1.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.1804f78f-c66d-4031-b325-1bf8a7413be1.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, plain SGLang TP1, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.f30319a6-1cf9-466b-bb63-5cd88dd08951]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-13b alone on 1 GPU (TP1): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 7704 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.f30319a6-1cf9-466b-bb63-5cd88dd08951.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.f30319a6-1cf9-466b-bb63-5cd88dd08951.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, plain SGLang TP2, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.9b51e180-7dd0-4a64-9675-b69ff5dd301b]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-13b alone on 2 GPUs (TP2): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 50076 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9b51e180-7dd0-4a64-9675-b69ff5dd301b.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.9b51e180-7dd0-4a64-9675-b69ff5dd301b.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, plain SGLang TP4, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.8e65dd22-2821-4183-9616-9f20e4e7968a]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-13b alone on 4 GPUs (TP4): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 134178 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.8e65dd22-2821-4183-9616-9f20e4e7968a.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.8e65dd22-2821-4183-9616-9f20e4e7968a.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, plain SGLang TP1, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.4017cbab-ff27-4b5e-9c10-4a31196e944b]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-13b alone on 1 GPU (TP1): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 7704 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4017cbab-ff27-4b5e-9c10-4a31196e944b.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.4017cbab-ff27-4b5e-9c10-4a31196e944b.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, plain SGLang TP2, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.aea3c590-2369-4095-9409-34f5f4c76ba9]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-13b alone on 2 GPUs (TP2): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 50076 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.aea3c590-2369-4095-9409-34f5f4c76ba9.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.aea3c590-2369-4095-9409-34f5f4c76ba9.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, plain SGLang TP4, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.1110e751-9d3a-4bb5-8d7c-1940b397e6a6]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-13b alone on 4 GPUs (TP4): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 134178 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.1110e751-9d3a-4bb5-8d7c-1940b397e6a6.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.1110e751-9d3a-4bb5-8d7c-1940b397e6a6.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, plain SGLang TP1, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.0291a952-39ac-487f-b2e8-19c641203f97]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Meta-Llama-3.1-8B alone on 1 GPU (TP1): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 132894 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0291a952-39ac-487f-b2e8-19c641203f97.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.0291a952-39ac-487f-b2e8-19c641203f97.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, plain SGLang TP2, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.d17f9cfa-91b3-4bcc-b541-d430bae79220]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Meta-Llama-3.1-8B alone on 2 GPUs (TP2): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 396114 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.d17f9cfa-91b3-4bcc-b541-d430bae79220.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.d17f9cfa-91b3-4bcc-b541-d430bae79220.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, plain SGLang TP4, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.1de6456e-44f6-4dae-98ff-71666d716282]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Meta-Llama-3.1-8B alone on 4 GPUs (TP4): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 921912 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.1de6456e-44f6-4dae-98ff-71666d716282.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.1de6456e-44f6-4dae-98ff-71666d716282.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, plain SGLang TP1, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.adb9a649-f859-4ede-99e9-4b9a4edb867c]
+description = "Plain SGLang (isolated, no MuxServe), meta-llama/Llama-2-7b-hf alone on 1 GPU (TP1): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 37236 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.adb9a649-f859-4ede-99e9-4b9a4edb867c.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.adb9a649-f859-4ede-99e9-4b9a4edb867c.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, plain SGLang TP2, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.2022f7b0-4f46-4eb5-840c-4b53f4fd96c0]
+description = "Plain SGLang (isolated, no MuxServe), meta-llama/Llama-2-7b-hf alone on 2 GPUs (TP2): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 102720 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2022f7b0-4f46-4eb5-840c-4b53f4fd96c0.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.2022f7b0-4f46-4eb5-840c-4b53f4fd96c0.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, plain SGLang TP4, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.dff2cb60-efe7-4e4a-8517-cd8a89051fe5]
+description = "Plain SGLang (isolated, no MuxServe), meta-llama/Llama-2-7b-hf alone on 4 GPUs (TP4): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 234330 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.dff2cb60-efe7-4e4a-8517-cd8a89051fe5.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.dff2cb60-efe7-4e4a-8517-cd8a89051fe5.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, plain SGLang TP1, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.bfe5d14d-cc1b-46d5-b2b3-426f2bd305cf]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-7b alone on 1 GPU (TP1): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 37236 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.bfe5d14d-cc1b-46d5-b2b3-426f2bd305cf.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.bfe5d14d-cc1b-46d5-b2b3-426f2bd305cf.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, plain SGLang TP2, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.dc7d9760-d8a2-4f49-b38d-51bf04b278f6]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-7b alone on 2 GPUs (TP2): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 102720 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.dc7d9760-d8a2-4f49-b38d-51bf04b278f6.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.dc7d9760-d8a2-4f49-b38d-51bf04b278f6.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, plain SGLang TP4, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.8e698542-71e2-4fbd-9473-53a1834327eb]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-7b alone on 4 GPUs (TP4): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 234330 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.8e698542-71e2-4fbd-9473-53a1834327eb.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.8e698542-71e2-4fbd-9473-53a1834327eb.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, plain SGLang TP1, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.5a5846d6-1886-4710-98e8-0add85d03351]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-6.7b alone on 1 GPU (TP1): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 38520 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5a5846d6-1886-4710-98e8-0add85d03351.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.5a5846d6-1886-4710-98e8-0add85d03351.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, plain SGLang TP2, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.16fc9228-c24d-4fcd-bc08-91918647a2c9]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-6.7b alone on 2 GPUs (TP2): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 104004 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.16fc9228-c24d-4fcd-bc08-91918647a2c9.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.16fc9228-c24d-4fcd-bc08-91918647a2c9.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, plain SGLang TP4, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.81dcb752-422d-4b01-b3f9-98829ad7635c]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-6.7b alone on 4 GPUs (TP4): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 235614 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.81dcb752-422d-4b01-b3f9-98829ad7635c.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.81dcb752-422d-4b01-b3f9-98829ad7635c.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-30b, plain SGLang TP2, 25%: Poisson 2.1354 req/s over 151.1 s ---
+[serving_cases.4d4fd17a-f891-4b94-801e-5693f70bb71e]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-30b alone on 2 GPUs (TP2): Poisson arrivals at 2.1354 req/s over 151.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1093.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 3210 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4d4fd17a-f891-4b94-801e-5693f70bb71e.arrivals]
+kind = "poisson"
+duration_seconds = 151.1
+rates = { "facebook/opt-30b" = 2.1354 }
+
+[[serving_cases.4d4fd17a-f891-4b94-801e-5693f70bb71e.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-30b, plain SGLang TP4, 25%: Poisson 2.1354 req/s over 151.1 s ---
+[serving_cases.696baa3a-d5ec-4e1b-bda0-1ac7c53d43b6]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-30b alone on 4 GPUs (TP4): Poisson arrivals at 2.1354 req/s over 151.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1093.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 53286 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.696baa3a-d5ec-4e1b-bda0-1ac7c53d43b6.arrivals]
+kind = "poisson"
+duration_seconds = 151.1
+rates = { "facebook/opt-30b" = 2.1354 }
+
+[[serving_cases.696baa3a-d5ec-4e1b-bda0-1ac7c53d43b6.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-30b, plain SGLang TP2, 25%: Poisson 1.8605 req/s over 154.4 s ---
+[serving_cases.df652a6a-17c2-42cb-bb24-85555f4324e3]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-30b alone on 2 GPUs (TP2): Poisson arrivals at 1.8605 req/s over 154.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (952.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 1926 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.df652a6a-17c2-42cb-bb24-85555f4324e3.arrivals]
+kind = "poisson"
+duration_seconds = 154.4
+rates = { "huggyllama/llama-30b" = 1.8605 }
+
+[[serving_cases.df652a6a-17c2-42cb-bb24-85555f4324e3.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-30b, plain SGLang TP4, 25%: Poisson 1.8605 req/s over 154.4 s ---
+[serving_cases.2c7ae823-b919-438c-9fb2-73fadaca010d]
+description = "Plain SGLang (isolated, no MuxServe), huggyllama/llama-30b alone on 4 GPUs (TP4): Poisson arrivals at 1.8605 req/s over 154.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (952.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 46224 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2c7ae823-b919-438c-9fb2-73fadaca010d.arrivals]
+kind = "poisson"
+duration_seconds = 154.4
+rates = { "huggyllama/llama-30b" = 1.8605 }
+
+[[serving_cases.2c7ae823-b919-438c-9fb2-73fadaca010d.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-30B-A3B, plain SGLang TP2, 25%: Poisson 7.2301 req/s over 40.76 s ---
+[serving_cases.5aef0244-986a-41b2-adbf-c8872bf93192]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-30B-A3B alone on 2 GPUs (TP2): Poisson arrivals at 7.2301 req/s over 40.76 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3701.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 51360 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5aef0244-986a-41b2-adbf-c8872bf93192.arrivals]
+kind = "poisson"
+duration_seconds = 40.76
+rates = { "Qwen/Qwen3-30B-A3B" = 7.2301 }
+
+[[serving_cases.5aef0244-986a-41b2-adbf-c8872bf93192.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-30B-A3B, plain SGLang TP4, 25%: Poisson 7.2301 req/s over 40.76 s ---
+[serving_cases.886103f5-e0e1-4373-9f63-47f81ea6bdc2]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-30B-A3B alone on 4 GPUs (TP4): Poisson arrivals at 7.2301 req/s over 40.76 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3701.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 753066 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.886103f5-e0e1-4373-9f63-47f81ea6bdc2.arrivals]
+kind = "poisson"
+duration_seconds = 40.76
+rates = { "Qwen/Qwen3-30B-A3B" = 7.2301 }
+
+[[serving_cases.886103f5-e0e1-4373-9f63-47f81ea6bdc2.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, plain SGLang TP1, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.467a4fdf-073f-4ae5-a432-db6d8bd038dd]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-12B-it alone on 1 GPU (TP1): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 8346 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.467a4fdf-073f-4ae5-a432-db6d8bd038dd.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.467a4fdf-073f-4ae5-a432-db6d8bd038dd.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, plain SGLang TP2, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.0dcc5102-6208-44c4-894c-d02bc270b626]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-12B-it alone on 2 GPUs (TP2): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 49434 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0dcc5102-6208-44c4-894c-d02bc270b626.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.0dcc5102-6208-44c4-894c-d02bc270b626.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, plain SGLang TP4, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.27bd6966-6efd-4abc-a6d3-497a00f175f9]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-12B-it alone on 4 GPUs (TP4): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 123264 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.27bd6966-6efd-4abc-a6d3-497a00f175f9.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.27bd6966-6efd-4abc-a6d3-497a00f175f9.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, plain SGLang TP1, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.de658b7e-4e89-4910-99b6-3b87ab55e18d]
+description = "Plain SGLang (isolated, no MuxServe), openai/gpt-oss-20b alone on 1 GPU (TP1): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 398040 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.de658b7e-4e89-4910-99b6-3b87ab55e18d.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.de658b7e-4e89-4910-99b6-3b87ab55e18d.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, plain SGLang TP2, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.00710e36-bbb9-4773-8048-28947c211082]
+description = "Plain SGLang (isolated, no MuxServe), openai/gpt-oss-20b alone on 2 GPUs (TP2): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 536712 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.00710e36-bbb9-4773-8048-28947c211082.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.00710e36-bbb9-4773-8048-28947c211082.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, plain SGLang TP4, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.bf15315e-a8a5-49d0-884f-5a581302f0e5]
+description = "Plain SGLang (isolated, no MuxServe), openai/gpt-oss-20b alone on 4 GPUs (TP4): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 1939482 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.bf15315e-a8a5-49d0-884f-5a581302f0e5.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.bf15315e-a8a5-49d0-884f-5a581302f0e5.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, plain SGLang TP1, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.795347ba-4d80-4fef-b787-948f446056b3]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-0.6B alone on 1 GPU (TP1): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 288900 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.795347ba-4d80-4fef-b787-948f446056b3.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.795347ba-4d80-4fef-b787-948f446056b3.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, plain SGLang TP2, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.6f273a4f-3ee3-4b7b-9f0f-bcd77b3dd677]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-0.6B alone on 2 GPUs (TP2): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 589998 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.6f273a4f-3ee3-4b7b-9f0f-bcd77b3dd677.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.6f273a4f-3ee3-4b7b-9f0f-bcd77b3dd677.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, plain SGLang TP4, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.e6048c67-1e79-4f05-b64d-2c2cd37d2250]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3-0.6B alone on 4 GPUs (TP4): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 1190910 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e6048c67-1e79-4f05-b64d-2c2cd37d2250.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.e6048c67-1e79-4f05-b64d-2c2cd37d2250.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, plain SGLang TP1, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.829393ad-5b71-41d1-998c-ab47c5fbb912]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Llama-3.2-1B alone on 1 GPU (TP1): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 986754 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.829393ad-5b71-41d1-998c-ab47c5fbb912.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.829393ad-5b71-41d1-998c-ab47c5fbb912.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, plain SGLang TP2, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.6ab75e73-451f-4107-af08-ffadb9208086]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Llama-3.2-1B alone on 2 GPUs (TP2): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 2038992 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.6ab75e73-451f-4107-af08-ffadb9208086.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.6ab75e73-451f-4107-af08-ffadb9208086.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, plain SGLang TP4, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.9777cde7-545f-49c9-879e-9b31c547a3f4]
+description = "Plain SGLang (isolated, no MuxServe), LLM-Research/Llama-3.2-1B alone on 4 GPUs (TP4): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 4143468 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9777cde7-545f-49c9-879e-9b31c547a3f4.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.9777cde7-545f-49c9-879e-9b31c547a3f4.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, plain SGLang TP1, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.d48e642b-037d-45e1-b8df-27249299f9c0]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-1.3b alone on 1 GPU (TP1): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 161142 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.d48e642b-037d-45e1-b8df-27249299f9c0.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.d48e642b-037d-45e1-b8df-27249299f9c0.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, plain SGLang TP2, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.814cee9c-5e20-47b7-a3df-79ebd15ec0a0]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-1.3b alone on 2 GPUs (TP2): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 336408 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.814cee9c-5e20-47b7-a3df-79ebd15ec0a0.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.814cee9c-5e20-47b7-a3df-79ebd15ec0a0.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, plain SGLang TP4, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.ceee5498-b549-4b3f-9a62-1d7395e53106]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-1.3b alone on 4 GPUs (TP4): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 686940 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.ceee5498-b549-4b3f-9a62-1d7395e53106.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.ceee5498-b549-4b3f-9a62-1d7395e53106.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, plain SGLang TP1, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.66b87b0b-cb89-4313-9792-8930b7212810]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-350m alone on 1 GPU (TP1): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 342828 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.66b87b0b-cb89-4313-9792-8930b7212810.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.66b87b0b-cb89-4313-9792-8930b7212810.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, plain SGLang TP2, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.ecf2c505-73c0-472b-9704-d25fa7ecfff4]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-350m alone on 2 GPUs (TP2): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 693360 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.ecf2c505-73c0-472b-9704-d25fa7ecfff4.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.ecf2c505-73c0-472b-9704-d25fa7ecfff4.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, plain SGLang TP4, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.6324d8ba-3035-4ee5-b020-ae581f44d029]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-350m alone on 4 GPUs (TP4): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 1395066 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.6324d8ba-3035-4ee5-b020-ae581f44d029.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.6324d8ba-3035-4ee5-b020-ae581f44d029.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, plain SGLang TP1, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.af2b36ca-3559-4aa0-b515-ce93be1d8d87]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-125m alone on 1 GPU (TP1): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 927690 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.af2b36ca-3559-4aa0-b515-ce93be1d8d87.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.af2b36ca-3559-4aa0-b515-ce93be1d8d87.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, plain SGLang TP2, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.e2768fa9-1b13-4f82-8a90-fa5badf71ab7]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-125m alone on 2 GPUs (TP2): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 1863084 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e2768fa9-1b13-4f82-8a90-fa5badf71ab7.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.e2768fa9-1b13-4f82-8a90-fa5badf71ab7.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, plain SGLang TP4, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.a1d42f11-eceb-45fc-a5b2-5bdbe95b0d33]
+description = "Plain SGLang (isolated, no MuxServe), facebook/opt-125m alone on 4 GPUs (TP4): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 3733872 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a1d42f11-eceb-45fc-a5b2-5bdbe95b0d33.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.a1d42f11-eceb-45fc-a5b2-5bdbe95b0d33.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, plain SGLang TP1, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.c2366c92-b9df-49ce-9bcc-b09d9d5a531a]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3.5-9B alone on 1 GPU (TP1): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b-tp1", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 15408 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c2366c92-b9df-49ce-9bcc-b09d9d5a531a.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.c2366c92-b9df-49ce-9bcc-b09d9d5a531a.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, plain SGLang TP2, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.808b1816-f842-4839-b95d-77ffb9742e86]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3.5-9B alone on 2 GPUs (TP2): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 177834 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.808b1816-f842-4839-b95d-77ffb9742e86.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.808b1816-f842-4839-b95d-77ffb9742e86.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, plain SGLang TP4, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.fe0327ea-9da8-49ab-a1b6-70b305f76906]
+description = "Plain SGLang (isolated, no MuxServe), Qwen/Qwen3.5-9B alone on 4 GPUs (TP4): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 502044 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fe0327ea-9da8-49ab-a1b6-70b305f76906.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.fe0327ea-9da8-49ab-a1b6-70b305f76906.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, plain SGLang TP1, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.61ecfd71-7ae1-43f0-b83e-0ece32d7629a]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-E2B-it alone on 1 GPU (TP1): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 302382 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.61ecfd71-7ae1-43f0-b83e-0ece32d7629a.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.61ecfd71-7ae1-43f0-b83e-0ece32d7629a.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, plain SGLang TP2, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.919c63c6-f841-496b-a9de-c5fa319d578d]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-E2B-it alone on 2 GPUs (TP2): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b-tp2", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 347322 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.919c63c6-f841-496b-a9de-c5fa319d578d.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.919c63c6-f841-496b-a9de-c5fa319d578d.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, plain SGLang TP4, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.fe486086-74e2-447e-ba76-1a09f5c4e717]
+description = "Plain SGLang (isolated, no MuxServe), google/gemma-4-E2B-it alone on 4 GPUs (TP4): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b-tp4", alpha = 0.0, rate_scale = 1.0, sglang_tokens = 362088 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fe486086-74e2-447e-ba76-1a09f5c4e717.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.fe486086-74e2-447e-ba76-1a09f5c4e717.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B, MuxServe TP4, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.5189c12a-0b89-441a-a25f-3de33dd0dacf]
+description = "MuxServe, Qwen/Qwen3-14B alone on 4 GPUs (TP4): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5189c12a-0b89-441a-a25f-3de33dd0dacf.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.5189c12a-0b89-441a-a25f-3de33dd0dacf.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, MuxServe TP4, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.d634026c-c0ca-48dc-8df4-7834aac272d3]
+description = "MuxServe, facebook/opt-13b alone on 4 GPUs (TP4): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.d634026c-c0ca-48dc-8df4-7834aac272d3.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.d634026c-c0ca-48dc-8df4-7834aac272d3.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, MuxServe TP4, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.0fd3dd78-6fc9-4e93-99af-48d87aee8576]
+description = "MuxServe, huggyllama/llama-13b alone on 4 GPUs (TP4): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0fd3dd78-6fc9-4e93-99af-48d87aee8576.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.0fd3dd78-6fc9-4e93-99af-48d87aee8576.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, MuxServe TP4, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.13328b43-4df2-481d-8632-aba3f46c80a8]
+description = "MuxServe, google/gemma-4-12B-it alone on 4 GPUs (TP4): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.13328b43-4df2-481d-8632-aba3f46c80a8.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.13328b43-4df2-481d-8632-aba3f46c80a8.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, MuxServe TP4, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.16e319a9-ef84-4c11-b392-122246989af1]
+description = "MuxServe, openai/gpt-oss-20b alone on 4 GPUs (TP4): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.16e319a9-ef84-4c11-b392-122246989af1.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.16e319a9-ef84-4c11-b392-122246989af1.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-30b, MuxServe TP4, 25%: Poisson 2.1354 req/s over 151.1 s ---
+[serving_cases.59be82c8-5c87-4b17-8983-3265e922d72d]
+description = "MuxServe, facebook/opt-30b alone on 4 GPUs (TP4): Poisson arrivals at 2.1354 req/s over 151.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1093.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.59be82c8-5c87-4b17-8983-3265e922d72d.arrivals]
+kind = "poisson"
+duration_seconds = 151.1
+rates = { "facebook/opt-30b" = 2.1354 }
+
+[[serving_cases.59be82c8-5c87-4b17-8983-3265e922d72d.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-30b, MuxServe TP4, 25%: Poisson 1.8605 req/s over 154.4 s ---
+[serving_cases.660bf0ec-a154-43d6-8f56-8815c893a12e]
+description = "MuxServe, huggyllama/llama-30b alone on 4 GPUs (TP4): Poisson arrivals at 1.8605 req/s over 154.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (952.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.660bf0ec-a154-43d6-8f56-8815c893a12e.arrivals]
+kind = "poisson"
+duration_seconds = 154.4
+rates = { "huggyllama/llama-30b" = 1.8605 }
+
+[[serving_cases.660bf0ec-a154-43d6-8f56-8815c893a12e.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-30B-A3B, MuxServe TP4, 25%: Poisson 7.2301 req/s over 40.76 s ---
+[serving_cases.0c757187-6017-4837-b8f2-a89775d48bc7]
+description = "MuxServe, Qwen/Qwen3-30B-A3B alone on 4 GPUs (TP4): Poisson arrivals at 7.2301 req/s over 40.76 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3701.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0c757187-6017-4837-b8f2-a89775d48bc7.arrivals]
+kind = "poisson"
+duration_seconds = 40.76
+rates = { "Qwen/Qwen3-30B-A3B" = 7.2301 }
+
+[[serving_cases.0c757187-6017-4837-b8f2-a89775d48bc7.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B, MuxServe TP2, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.a904de0a-5566-4d54-afc0-482885829561]
+description = "MuxServe, Qwen/Qwen3-14B alone on 2 GPUs (TP2): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a904de0a-5566-4d54-afc0-482885829561.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.a904de0a-5566-4d54-afc0-482885829561.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, MuxServe TP2, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.06f0583d-d221-4b95-a1ad-06298e72d237]
+description = "MuxServe, facebook/opt-13b alone on 2 GPUs (TP2): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.06f0583d-d221-4b95-a1ad-06298e72d237.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.06f0583d-d221-4b95-a1ad-06298e72d237.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, MuxServe TP2, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.46602a97-8362-4c89-9dda-7fb4d0efb609]
+description = "MuxServe, huggyllama/llama-13b alone on 2 GPUs (TP2): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.46602a97-8362-4c89-9dda-7fb4d0efb609.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.46602a97-8362-4c89-9dda-7fb4d0efb609.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, MuxServe TP2, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.16f5ae24-bde9-433a-8368-fa17cdaa215d]
+description = "MuxServe, LLM-Research/Meta-Llama-3.1-8B alone on 2 GPUs (TP2): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.16f5ae24-bde9-433a-8368-fa17cdaa215d.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.16f5ae24-bde9-433a-8368-fa17cdaa215d.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, MuxServe TP2, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.e506b7a2-c283-40b5-8682-5b3a6122e5b2]
+description = "MuxServe, meta-llama/Llama-2-7b-hf alone on 2 GPUs (TP2): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e506b7a2-c283-40b5-8682-5b3a6122e5b2.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.e506b7a2-c283-40b5-8682-5b3a6122e5b2.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, MuxServe TP2, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.0d336246-7249-4805-af2d-b567a2ae1188]
+description = "MuxServe, huggyllama/llama-7b alone on 2 GPUs (TP2): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0d336246-7249-4805-af2d-b567a2ae1188.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.0d336246-7249-4805-af2d-b567a2ae1188.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, MuxServe TP2, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.3bcc081b-c582-4fd2-a623-19d2ea7c2de2]
+description = "MuxServe, facebook/opt-6.7b alone on 2 GPUs (TP2): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.3bcc081b-c582-4fd2-a623-19d2ea7c2de2.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.3bcc081b-c582-4fd2-a623-19d2ea7c2de2.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b, MuxServe TP4, 25%: Poisson 1.5992 req/s per model over 187.6 s ---
+[serving_cases.95351426-15d9-480b-b7b7-e0feb83ba986]
+description = "MuxServe, Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b (small + medium + large) together on 4 GPUs (TP4 each): Poisson arrivals at 1.5992 req/s per model over 187.6 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-llama3.1-8b-opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.95351426-15d9-480b-b7b7-e0feb83ba986.arrivals]
+kind = "poisson"
+duration_seconds = 187.6
+rates = { "Qwen/Qwen3-0.6B" = 1.5992, "LLM-Research/Meta-Llama-3.1-8B" = 1.5992, "facebook/opt-30b" = 1.5992 }
+
+[[serving_cases.95351426-15d9-480b-b7b7-e0feb83ba986.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.95351426-15d9-480b-b7b7-e0feb83ba986.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.95351426-15d9-480b-b7b7-e0feb83ba986.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b, MuxServe TP4, 25%: Poisson 0.6005 req/s per model over 499.6 s ---
+[serving_cases.fadfa8b9-b48f-4412-8d89-6e6b6d9dab16]
+description = "MuxServe, LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b (small + medium + small) together on 4 GPUs (TP4 each): Poisson arrivals at 0.6005 req/s per model over 499.6 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-gpt-oss-20b-opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fadfa8b9-b48f-4412-8d89-6e6b6d9dab16.arrivals]
+kind = "poisson"
+duration_seconds = 499.6
+rates = { "LLM-Research/Llama-3.2-1B" = 0.6005, "openai/gpt-oss-20b" = 0.6005, "facebook/opt-1.3b" = 0.6005 }
+
+[[serving_cases.fadfa8b9-b48f-4412-8d89-6e6b6d9dab16.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.fadfa8b9-b48f-4412-8d89-6e6b6d9dab16.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.fadfa8b9-b48f-4412-8d89-6e6b6d9dab16.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b, MuxServe TP4, 25%: Poisson 1.6495 req/s per model over 181.9 s ---
+[serving_cases.b726972a-d1fc-43c6-8453-ebd4751d07d3]
+description = "MuxServe, Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b (large + large + large) together on 4 GPUs (TP4 each): Poisson arrivals at 1.6495 req/s per model over 181.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-llama-13b-opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b726972a-d1fc-43c6-8453-ebd4751d07d3.arrivals]
+kind = "poisson"
+duration_seconds = 181.9
+rates = { "Qwen/Qwen3-14B" = 1.6495, "huggyllama/llama-13b" = 1.6495, "facebook/opt-13b" = 1.6495 }
+
+[[serving_cases.b726972a-d1fc-43c6-8453-ebd4751d07d3.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.b726972a-d1fc-43c6-8453-ebd4751d07d3.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.b726972a-d1fc-43c6-8453-ebd4751d07d3.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b, MuxServe TP4, 25%: Poisson 2.5788 req/s per model over 116.3 s ---
+[serving_cases.14a069b8-3ae4-4cf8-8f5f-318b143cf3ab]
+description = "MuxServe, meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b (medium + large + medium) together on 4 GPUs (TP4 each): Poisson arrivals at 2.5788 req/s per model over 116.3 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-qwen3-30b-a3b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.14a069b8-3ae4-4cf8-8f5f-318b143cf3ab.arrivals]
+kind = "poisson"
+duration_seconds = 116.3
+rates = { "meta-llama/Llama-2-7b-hf" = 2.5788, "Qwen/Qwen3-30B-A3B" = 2.5788, "facebook/opt-6.7b" = 2.5788 }
+
+[[serving_cases.14a069b8-3ae4-4cf8-8f5f-318b143cf3ab.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.14a069b8-3ae4-4cf8-8f5f-318b143cf3ab.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.14a069b8-3ae4-4cf8-8f5f-318b143cf3ab.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b, MuxServe TP4, 25%: Poisson 7.0315 req/s per model over 42.7 s ---
+[serving_cases.818d2a11-97f4-49be-8129-a485a20e3e34]
+description = "MuxServe, facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b (small + small + small) together on 4 GPUs (TP4 each): Poisson arrivals at 7.0315 req/s per model over 42.7 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-350m-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.818d2a11-97f4-49be-8129-a485a20e3e34.arrivals]
+kind = "poisson"
+duration_seconds = 42.7
+rates = { "facebook/opt-125m" = 7.0315, "facebook/opt-350m" = 7.0315, "facebook/opt-1.3b" = 7.0315 }
+
+[[serving_cases.818d2a11-97f4-49be-8129-a485a20e3e34.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.818d2a11-97f4-49be-8129-a485a20e3e34.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.818d2a11-97f4-49be-8129-a485a20e3e34.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b, MuxServe TP4, 25%: Poisson 2.6802 req/s per model over 111.9 s ---
+[serving_cases.91e4d8e2-5aca-4033-b7b7-393a31fb0bd8]
+description = "MuxServe, huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b (medium + medium + medium) together on 4 GPUs (TP4 each): Poisson arrivals at 2.6802 req/s per model over 111.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-llama2-7b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.91e4d8e2-5aca-4033-b7b7-393a31fb0bd8.arrivals]
+kind = "poisson"
+duration_seconds = 111.9
+rates = { "huggyllama/llama-7b" = 2.6802, "meta-llama/Llama-2-7b-hf" = 2.6802, "facebook/opt-6.7b" = 2.6802 }
+
+[[serving_cases.91e4d8e2-5aca-4033-b7b7-393a31fb0bd8.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.91e4d8e2-5aca-4033-b7b7-393a31fb0bd8.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.91e4d8e2-5aca-4033-b7b7-393a31fb0bd8.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b, MuxServe TP4, 25%: Poisson 1.1368 req/s per model over 263.9 s ---
+[serving_cases.6ef6442c-bdb7-4fba-af89-de3b831a5893]
+description = "MuxServe, huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b (large + medium + large) together on 4 GPUs (TP4 each): Poisson arrivals at 1.1368 req/s per model over 263.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-13b-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.6ef6442c-bdb7-4fba-af89-de3b831a5893.arrivals]
+kind = "poisson"
+duration_seconds = 263.9
+rates = { "huggyllama/llama-7b" = 1.1368, "huggyllama/llama-13b" = 1.1368, "huggyllama/llama-30b" = 1.1368 }
+
+[[serving_cases.6ef6442c-bdb7-4fba-af89-de3b831a5893.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.6ef6442c-bdb7-4fba-af89-de3b831a5893.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.6ef6442c-bdb7-4fba-af89-de3b831a5893.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.cd26c777-9fab-4063-8cd7-33a6d84735ea]
+description = "MuxServe, Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b (small + medium + large) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-llama3.1-8b-opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.cd26c777-9fab-4063-8cd7-33a6d84735ea.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "Qwen/Qwen3-0.6B" = 0.0333, "LLM-Research/Meta-Llama-3.1-8B" = 0.0333, "facebook/opt-30b" = 0.0333 }
+
+[[serving_cases.cd26c777-9fab-4063-8cd7-33a6d84735ea.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.cd26c777-9fab-4063-8cd7-33a6d84735ea.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.cd26c777-9fab-4063-8cd7-33a6d84735ea.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.a26ac5b1-f11e-4fef-960c-7ed3ebf8e977]
+description = "MuxServe, LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b (small + medium + small) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-gpt-oss-20b-opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.a26ac5b1-f11e-4fef-960c-7ed3ebf8e977.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "LLM-Research/Llama-3.2-1B" = 0.0333, "openai/gpt-oss-20b" = 0.0333, "facebook/opt-1.3b" = 0.0333 }
+
+[[serving_cases.a26ac5b1-f11e-4fef-960c-7ed3ebf8e977.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.a26ac5b1-f11e-4fef-960c-7ed3ebf8e977.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.a26ac5b1-f11e-4fef-960c-7ed3ebf8e977.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.b8026e82-7390-4b79-855d-d44113efd12f]
+description = "MuxServe, Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b (large + large + large) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-llama-13b-opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b8026e82-7390-4b79-855d-d44113efd12f.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "Qwen/Qwen3-14B" = 0.0333, "huggyllama/llama-13b" = 0.0333, "facebook/opt-13b" = 0.0333 }
+
+[[serving_cases.b8026e82-7390-4b79-855d-d44113efd12f.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.b8026e82-7390-4b79-855d-d44113efd12f.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.b8026e82-7390-4b79-855d-d44113efd12f.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.45c83e5f-1375-4502-8835-ac90cb611d60]
+description = "MuxServe, meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b (medium + large + medium) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-qwen3-30b-a3b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.45c83e5f-1375-4502-8835-ac90cb611d60.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "meta-llama/Llama-2-7b-hf" = 0.0333, "Qwen/Qwen3-30B-A3B" = 0.0333, "facebook/opt-6.7b" = 0.0333 }
+
+[[serving_cases.45c83e5f-1375-4502-8835-ac90cb611d60.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.45c83e5f-1375-4502-8835-ac90cb611d60.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.45c83e5f-1375-4502-8835-ac90cb611d60.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.92c1f7f6-543f-441e-9ee5-147ca8304b8c]
+description = "MuxServe, facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b (small + small + small) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-350m-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.92c1f7f6-543f-441e-9ee5-147ca8304b8c.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "facebook/opt-125m" = 0.0333, "facebook/opt-350m" = 0.0333, "facebook/opt-1.3b" = 0.0333 }
+
+[[serving_cases.92c1f7f6-543f-441e-9ee5-147ca8304b8c.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.92c1f7f6-543f-441e-9ee5-147ca8304b8c.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.92c1f7f6-543f-441e-9ee5-147ca8304b8c.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.9956810e-5899-4a67-a323-79bbc3e8fd66]
+description = "MuxServe, huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b (medium + medium + medium) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-llama2-7b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9956810e-5899-4a67-a323-79bbc3e8fd66.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "huggyllama/llama-7b" = 0.0333, "meta-llama/Llama-2-7b-hf" = 0.0333, "facebook/opt-6.7b" = 0.0333 }
+
+[[serving_cases.9956810e-5899-4a67-a323-79bbc3e8fd66.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.9956810e-5899-4a67-a323-79bbc3e8fd66.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.9956810e-5899-4a67-a323-79bbc3e8fd66.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b, MuxServe TP4, low rate: Poisson 0.0333 req/s per model over 600 s ---
+[serving_cases.132d84cb-92a7-46bf-b932-8efa9adf0c77]
+description = "MuxServe, huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b (large + medium + large) together on 4 GPUs (TP4 each): Poisson arrivals at 0.0333 req/s per model over 600 s = one request in 30 s on average, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-13b-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.132d84cb-92a7-46bf-b932-8efa9adf0c77.arrivals]
+kind = "poisson"
+duration_seconds = 600.0
+rates = { "huggyllama/llama-7b" = 0.0333, "huggyllama/llama-13b" = 0.0333, "huggyllama/llama-30b" = 0.0333 }
+
+[[serving_cases.132d84cb-92a7-46bf-b932-8efa9adf0c77.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.132d84cb-92a7-46bf-b932-8efa9adf0c77.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.132d84cb-92a7-46bf-b932-8efa9adf0c77.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b, one plain SGLang each, TP4, 25%: Poisson 1.5992 req/s per model over 187.6 s ---
+[serving_cases.4641615f-8f62-4471-9ab8-e431a9bf02dd]
+description = "Plain SGLang, no MuxServe: Qwen/Qwen3-0.6B + LLM-Research/Meta-Llama-3.1-8B + facebook/opt-30b (small + medium + large), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 1.5992 req/s per model over 187.6 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-llama3.1-8b-opt-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 19902 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4641615f-8f62-4471-9ab8-e431a9bf02dd.arrivals]
+kind = "poisson"
+duration_seconds = 187.6
+rates = { "Qwen/Qwen3-0.6B" = 1.5992, "LLM-Research/Meta-Llama-3.1-8B" = 1.5992, "facebook/opt-30b" = 1.5992 }
+
+[[serving_cases.4641615f-8f62-4471-9ab8-e431a9bf02dd.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.4641615f-8f62-4471-9ab8-e431a9bf02dd.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.4641615f-8f62-4471-9ab8-e431a9bf02dd.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b, one plain SGLang each, TP4, 25%: Poisson 0.6005 req/s per model over 499.6 s ---
+[serving_cases.8e483fe3-a915-4c7d-a199-eaf34b7aa102]
+description = "Plain SGLang, no MuxServe: LLM-Research/Llama-3.2-1B + openai/gpt-oss-20b + facebook/opt-1.3b (small + medium + small), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 0.6005 req/s per model over 499.6 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-gpt-oss-20b-opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 242034 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.8e483fe3-a915-4c7d-a199-eaf34b7aa102.arrivals]
+kind = "poisson"
+duration_seconds = 499.6
+rates = { "LLM-Research/Llama-3.2-1B" = 0.6005, "openai/gpt-oss-20b" = 0.6005, "facebook/opt-1.3b" = 0.6005 }
+
+[[serving_cases.8e483fe3-a915-4c7d-a199-eaf34b7aa102.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.8e483fe3-a915-4c7d-a199-eaf34b7aa102.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.8e483fe3-a915-4c7d-a199-eaf34b7aa102.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b, one plain SGLang each, TP4, 25%: Poisson 1.6495 req/s per model over 181.9 s ---
+[serving_cases.867702b3-8c69-456b-a3cd-d00d8664bfdc]
+description = "Plain SGLang, no MuxServe: Qwen/Qwen3-14B + huggyllama/llama-13b + facebook/opt-13b (large + large + large), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 1.6495 req/s per model over 181.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-llama-13b-opt-13b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 16050 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.867702b3-8c69-456b-a3cd-d00d8664bfdc.arrivals]
+kind = "poisson"
+duration_seconds = 181.9
+rates = { "Qwen/Qwen3-14B" = 1.6495, "huggyllama/llama-13b" = 1.6495, "facebook/opt-13b" = 1.6495 }
+
+[[serving_cases.867702b3-8c69-456b-a3cd-d00d8664bfdc.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.867702b3-8c69-456b-a3cd-d00d8664bfdc.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.867702b3-8c69-456b-a3cd-d00d8664bfdc.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b, one plain SGLang each, TP4, 25%: Poisson 2.5788 req/s per model over 116.3 s ---
+[serving_cases.bc2996f9-41ea-40ac-831e-8b48464feede]
+description = "Plain SGLang, no MuxServe: meta-llama/Llama-2-7b-hf + Qwen/Qwen3-30B-A3B + facebook/opt-6.7b (medium + large + medium), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 2.5788 req/s per model over 116.3 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-qwen3-30b-a3b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 18618 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.bc2996f9-41ea-40ac-831e-8b48464feede.arrivals]
+kind = "poisson"
+duration_seconds = 116.3
+rates = { "meta-llama/Llama-2-7b-hf" = 2.5788, "Qwen/Qwen3-30B-A3B" = 2.5788, "facebook/opt-6.7b" = 2.5788 }
+
+[[serving_cases.bc2996f9-41ea-40ac-831e-8b48464feede.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.bc2996f9-41ea-40ac-831e-8b48464feede.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.bc2996f9-41ea-40ac-831e-8b48464feede.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b, one plain SGLang each, TP4, 25%: Poisson 7.0315 req/s per model over 42.7 s ---
+[serving_cases.3fbdd67f-1a5c-4391-9b64-8429f0a8dce3]
+description = "Plain SGLang, no MuxServe: facebook/opt-125m + facebook/opt-350m + facebook/opt-1.3b (small + small + small), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 7.0315 req/s per model over 42.7 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-350m-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 208650 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.3fbdd67f-1a5c-4391-9b64-8429f0a8dce3.arrivals]
+kind = "poisson"
+duration_seconds = 42.7
+rates = { "facebook/opt-125m" = 7.0315, "facebook/opt-350m" = 7.0315, "facebook/opt-1.3b" = 7.0315 }
+
+[[serving_cases.3fbdd67f-1a5c-4391-9b64-8429f0a8dce3.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.3fbdd67f-1a5c-4391-9b64-8429f0a8dce3.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.3fbdd67f-1a5c-4391-9b64-8429f0a8dce3.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b, one plain SGLang each, TP4, 25%: Poisson 2.6802 req/s per model over 111.9 s ---
+[serving_cases.f00a5cd1-3302-4591-b762-6beffdbb02ab]
+description = "Plain SGLang, no MuxServe: huggyllama/llama-7b + meta-llama/Llama-2-7b-hf + facebook/opt-6.7b (medium + medium + medium), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 2.6802 req/s per model over 111.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-llama2-7b-opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 17976 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.f00a5cd1-3302-4591-b762-6beffdbb02ab.arrivals]
+kind = "poisson"
+duration_seconds = 111.9
+rates = { "huggyllama/llama-7b" = 2.6802, "meta-llama/Llama-2-7b-hf" = 2.6802, "facebook/opt-6.7b" = 2.6802 }
+
+[[serving_cases.f00a5cd1-3302-4591-b762-6beffdbb02ab.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.f00a5cd1-3302-4591-b762-6beffdbb02ab.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.f00a5cd1-3302-4591-b762-6beffdbb02ab.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b, one plain SGLang each, TP4, 25%: Poisson 1.1368 req/s per model over 263.9 s ---
+[serving_cases.bedf046f-e3d4-4f11-8a22-2c920198ee5b]
+description = "Plain SGLang, no MuxServe: huggyllama/llama-7b + huggyllama/llama-13b + huggyllama/llama-30b (large + medium + large), one server each on the same 4 GPUs (TP4 each): Poisson arrivals at 1.1368 req/s per model over 263.9 s = 25% of what serving each alone in turn would take, at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-13b-30b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128, sglang_tokens = 2568 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.bedf046f-e3d4-4f11-8a22-2c920198ee5b.arrivals]
+kind = "poisson"
+duration_seconds = 263.9
+rates = { "huggyllama/llama-7b" = 1.1368, "huggyllama/llama-13b" = 1.1368, "huggyllama/llama-30b" = 1.1368 }
+
+[[serving_cases.bedf046f-e3d4-4f11-8a22-2c920198ee5b.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.bedf046f-e3d4-4f11-8a22-2c920198ee5b.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+[[serving_cases.bedf046f-e3d4-4f11-8a22-2c920198ee5b.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, MuxServe TP4, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.91759fc5-1c05-4020-9fcb-720f4f9522d6]
+description = "MuxServe, Qwen/Qwen3.5-9B alone on 4 GPUs (TP4): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.91759fc5-1c05-4020-9fcb-720f4f9522d6.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.91759fc5-1c05-4020-9fcb-720f4f9522d6.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, MuxServe TP4, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.4a4fbf8f-74a0-4e0d-b14d-6603077a6f68]
+description = "MuxServe, LLM-Research/Meta-Llama-3.1-8B alone on 4 GPUs (TP4): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4a4fbf8f-74a0-4e0d-b14d-6603077a6f68.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.4a4fbf8f-74a0-4e0d-b14d-6603077a6f68.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, MuxServe TP4, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.37ef701b-4915-4c18-8cb2-3167e4cdf73b]
+description = "MuxServe, meta-llama/Llama-2-7b-hf alone on 4 GPUs (TP4): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.37ef701b-4915-4c18-8cb2-3167e4cdf73b.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.37ef701b-4915-4c18-8cb2-3167e4cdf73b.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, MuxServe TP4, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.b5a9b366-c589-4539-827e-3c9c6a0aba83]
+description = "MuxServe, huggyllama/llama-7b alone on 4 GPUs (TP4): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b5a9b366-c589-4539-827e-3c9c6a0aba83.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.b5a9b366-c589-4539-827e-3c9c6a0aba83.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, MuxServe TP4, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.e47fa93a-400b-442b-99aa-083ccf1b4929]
+description = "MuxServe, facebook/opt-6.7b alone on 4 GPUs (TP4): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e47fa93a-400b-442b-99aa-083ccf1b4929.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.e47fa93a-400b-442b-99aa-083ccf1b4929.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, MuxServe TP4, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.fdb52bc0-1113-41fe-a6fb-4241a78e71c9]
+description = "MuxServe, google/gemma-4-E2B-it alone on 4 GPUs (TP4): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b-tp4", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fdb52bc0-1113-41fe-a6fb-4241a78e71c9.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.fdb52bc0-1113-41fe-a6fb-4241a78e71c9.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, MuxServe TP4, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.ad0f5a0f-18b7-455e-8f4e-59bdfc531846]
+description = "MuxServe, facebook/opt-1.3b alone on 4 GPUs (TP4): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.ad0f5a0f-18b7-455e-8f4e-59bdfc531846.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.ad0f5a0f-18b7-455e-8f4e-59bdfc531846.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, MuxServe TP4, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.5c8456bc-58be-41b3-b924-6ab3f6c35cd7]
+description = "MuxServe, LLM-Research/Llama-3.2-1B alone on 4 GPUs (TP4): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.5c8456bc-58be-41b3-b924-6ab3f6c35cd7.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.5c8456bc-58be-41b3-b924-6ab3f6c35cd7.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, MuxServe TP4, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.2a1c39f9-95c8-4824-9285-be5f83a41de6]
+description = "MuxServe, Qwen/Qwen3-0.6B alone on 4 GPUs (TP4): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2a1c39f9-95c8-4824-9285-be5f83a41de6.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.2a1c39f9-95c8-4824-9285-be5f83a41de6.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, MuxServe TP4, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.2c324896-4a06-4531-8dda-7f156b224ea4]
+description = "MuxServe, facebook/opt-350m alone on 4 GPUs (TP4): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2c324896-4a06-4531-8dda-7f156b224ea4.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.2c324896-4a06-4531-8dda-7f156b224ea4.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, MuxServe TP4, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.b1115507-ee3c-4d86-ac1b-b19e32cdc85d]
+description = "MuxServe, facebook/opt-125m alone on 4 GPUs (TP4): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b1115507-ee3c-4d86-ac1b-b19e32cdc85d.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.b1115507-ee3c-4d86-ac1b-b19e32cdc85d.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, MuxServe TP2, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.0e0a3c15-f896-434f-94be-3382ac06a58e]
+description = "MuxServe, facebook/opt-125m alone on 2 GPUs (TP2): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0e0a3c15-f896-434f-94be-3382ac06a58e.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.0e0a3c15-f896-434f-94be-3382ac06a58e.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, MuxServe TP2, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.fd4178b6-a3ed-49e1-9ca6-6ffb633969f8]
+description = "MuxServe, facebook/opt-350m alone on 2 GPUs (TP2): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fd4178b6-a3ed-49e1-9ca6-6ffb633969f8.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.fd4178b6-a3ed-49e1-9ca6-6ffb633969f8.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, MuxServe TP2, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.636b0b3a-e246-4ce8-aa3a-d4ef1a64166e]
+description = "MuxServe, Qwen/Qwen3-0.6B alone on 2 GPUs (TP2): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.636b0b3a-e246-4ce8-aa3a-d4ef1a64166e.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.636b0b3a-e246-4ce8-aa3a-d4ef1a64166e.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, MuxServe TP2, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.7224abd4-08fe-4ae2-bf7d-21d1578833e8]
+description = "MuxServe, LLM-Research/Llama-3.2-1B alone on 2 GPUs (TP2): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.7224abd4-08fe-4ae2-bf7d-21d1578833e8.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.7224abd4-08fe-4ae2-bf7d-21d1578833e8.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, MuxServe TP2, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.cd2a5631-80bd-4c7b-93ff-079717ea0977]
+description = "MuxServe, facebook/opt-1.3b alone on 2 GPUs (TP2): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.cd2a5631-80bd-4c7b-93ff-079717ea0977.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.cd2a5631-80bd-4c7b-93ff-079717ea0977.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, MuxServe TP2, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.60545031-928e-4809-8462-d9ad6c763602]
+description = "MuxServe, google/gemma-4-E2B-it alone on 2 GPUs (TP2): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.60545031-928e-4809-8462-d9ad6c763602.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.60545031-928e-4809-8462-d9ad6c763602.targets]]
+model_id = "google/gemma-4-E2B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, MuxServe TP2, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.4280da83-5f47-4921-bffc-f85eb9b7ffe2]
+description = "MuxServe, Qwen/Qwen3.5-9B alone on 2 GPUs (TP2): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4280da83-5f47-4921-bffc-f85eb9b7ffe2.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.4280da83-5f47-4921-bffc-f85eb9b7ffe2.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, MuxServe TP2, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.9b08ce4d-d008-44db-bd08-b536aff3174d]
+description = "MuxServe, google/gemma-4-12B-it alone on 2 GPUs (TP2): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9b08ce4d-d008-44db-bd08-b536aff3174d.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.9b08ce4d-d008-44db-bd08-b536aff3174d.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, MuxServe TP2, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.c6676de0-039c-4f46-8d4b-27ed684022b7]
+description = "MuxServe, openai/gpt-oss-20b alone on 2 GPUs (TP2): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c6676de0-039c-4f46-8d4b-27ed684022b7.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.c6676de0-039c-4f46-8d4b-27ed684022b7.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-30b, MuxServe TP2, 25%: Poisson 2.1354 req/s over 151.1 s ---
+[serving_cases.e2bb03fb-9ca6-4c9c-bdaa-618911441657]
+description = "MuxServe, facebook/opt-30b alone on 2 GPUs (TP2): Poisson arrivals at 2.1354 req/s over 151.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1093.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-30b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.e2bb03fb-9ca6-4c9c-bdaa-618911441657.arrivals]
+kind = "poisson"
+duration_seconds = 151.1
+rates = { "facebook/opt-30b" = 2.1354 }
+
+[[serving_cases.e2bb03fb-9ca6-4c9c-bdaa-618911441657.targets]]
+model_id = "facebook/opt-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-30B-A3B, MuxServe TP2, 25%: Poisson 7.2301 req/s over 40.76 s ---
+[serving_cases.f91929f4-6690-4e04-9462-51398e950b60]
+description = "MuxServe, Qwen/Qwen3-30B-A3B alone on 2 GPUs (TP2): Poisson arrivals at 7.2301 req/s over 40.76 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3701.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-30b-a3b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.f91929f4-6690-4e04-9462-51398e950b60.arrivals]
+kind = "poisson"
+duration_seconds = 40.76
+rates = { "Qwen/Qwen3-30B-A3B" = 7.2301 }
+
+[[serving_cases.f91929f4-6690-4e04-9462-51398e950b60.targets]]
+model_id = "Qwen/Qwen3-30B-A3B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-30b, MuxServe TP2, 25%: Poisson 1.8605 req/s over 154.4 s ---
+[serving_cases.c3b2d35f-36ed-4516-9f2d-81645ab0df1d]
+description = "MuxServe, huggyllama/llama-30b alone on 2 GPUs (TP2): Poisson arrivals at 1.8605 req/s over 154.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (952.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-30b-tp2", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c3b2d35f-36ed-4516-9f2d-81645ab0df1d.arrivals]
+kind = "poisson"
+duration_seconds = 154.4
+rates = { "huggyllama/llama-30b" = 1.8605 }
+
+[[serving_cases.c3b2d35f-36ed-4516-9f2d-81645ab0df1d.targets]]
+model_id = "huggyllama/llama-30b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-125m, MuxServe TP1, 25%: Poisson 27.041 req/s over 10.29 s ---
+[serving_cases.2e4520c1-bfaf-4eca-a49b-851d0a64ce17]
+description = "MuxServe, facebook/opt-125m alone on 1 GPU (TP1): Poisson arrivals at 27.041 req/s over 10.29 s = 300 requests at 25% of the MuxServe TP4 burst throughput (13845 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-125m-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2e4520c1-bfaf-4eca-a49b-851d0a64ce17.arrivals]
+kind = "poisson"
+duration_seconds = 10.29
+rates = { "facebook/opt-125m" = 27.041 }
+
+[[serving_cases.2e4520c1-bfaf-4eca-a49b-851d0a64ce17.targets]]
+model_id = "facebook/opt-125m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-350m, MuxServe TP1, 25%: Poisson 21.6543 req/s over 12.8 s ---
+[serving_cases.9a2909cd-3b7b-470d-afbe-5a14096de08a]
+description = "MuxServe, facebook/opt-350m alone on 1 GPU (TP1): Poisson arrivals at 21.6543 req/s over 12.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11087 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-350m-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.9a2909cd-3b7b-470d-afbe-5a14096de08a.arrivals]
+kind = "poisson"
+duration_seconds = 12.8
+rates = { "facebook/opt-350m" = 21.6543 }
+
+[[serving_cases.9a2909cd-3b7b-470d-afbe-5a14096de08a.targets]]
+model_id = "facebook/opt-350m"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-0.6B, MuxServe TP1, 25%: Poisson 20.1266 req/s over 13.8 s ---
+[serving_cases.4c66234b-813b-4151-a206-249c3e60f220]
+description = "MuxServe, Qwen/Qwen3-0.6B alone on 1 GPU (TP1): Poisson arrivals at 20.1266 req/s over 13.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (10304.8 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-0.6b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.4c66234b-813b-4151-a206-249c3e60f220.arrivals]
+kind = "poisson"
+duration_seconds = 13.8
+rates = { "Qwen/Qwen3-0.6B" = 20.1266 }
+
+[[serving_cases.4c66234b-813b-4151-a206-249c3e60f220.targets]]
+model_id = "Qwen/Qwen3-0.6B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Llama-3.2-1B, MuxServe TP1, 25%: Poisson 23.3006 req/s over 12.7 s ---
+[serving_cases.c098ece9-f1fc-4943-9958-cf591b05adba]
+description = "MuxServe, LLM-Research/Llama-3.2-1B alone on 1 GPU (TP1): Poisson arrivals at 23.3006 req/s over 12.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (11929.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.2-1b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c098ece9-f1fc-4943-9958-cf591b05adba.arrivals]
+kind = "poisson"
+duration_seconds = 12.7
+rates = { "LLM-Research/Llama-3.2-1B" = 23.3006 }
+
+[[serving_cases.c098ece9-f1fc-4943-9958-cf591b05adba.targets]]
+model_id = "LLM-Research/Llama-3.2-1B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-1.3b, MuxServe TP1, 25%: Poisson 16.933 req/s over 16.905 s ---
+[serving_cases.82754c17-2f44-437b-9bdc-36b849159304]
+description = "MuxServe, facebook/opt-1.3b alone on 1 GPU (TP1): Poisson arrivals at 16.933 req/s over 16.905 s = 300 requests at 25% of the MuxServe TP4 burst throughput (8669.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-1.3b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.82754c17-2f44-437b-9bdc-36b849159304.arrivals]
+kind = "poisson"
+duration_seconds = 16.905
+rates = { "facebook/opt-1.3b" = 16.933 }
+
+[[serving_cases.82754c17-2f44-437b-9bdc-36b849159304.targets]]
+model_id = "facebook/opt-1.3b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-6.7b, MuxServe TP1, 25%: Poisson 8.0086 req/s over 34.15 s ---
+[serving_cases.bb4af204-7b81-45f9-9ce3-16a96455a6f2]
+description = "MuxServe, facebook/opt-6.7b alone on 1 GPU (TP1): Poisson arrivals at 8.0086 req/s over 34.15 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4100.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-6.7b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.bb4af204-7b81-45f9-9ce3-16a96455a6f2.arrivals]
+kind = "poisson"
+duration_seconds = 34.15
+rates = { "facebook/opt-6.7b" = 8.0086 }
+
+[[serving_cases.bb4af204-7b81-45f9-9ce3-16a96455a6f2.targets]]
+model_id = "facebook/opt-6.7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-7b, MuxServe TP1, 25%: Poisson 8.0885 req/s over 39 s ---
+[serving_cases.0effeaa0-8f3c-412f-a939-e54eabb12036]
+description = "MuxServe, huggyllama/llama-7b alone on 1 GPU (TP1): Poisson arrivals at 8.0885 req/s over 39 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4141.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-7b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.0effeaa0-8f3c-412f-a939-e54eabb12036.arrivals]
+kind = "poisson"
+duration_seconds = 39.0
+rates = { "huggyllama/llama-7b" = 8.0885 }
+
+[[serving_cases.0effeaa0-8f3c-412f-a939-e54eabb12036.targets]]
+model_id = "huggyllama/llama-7b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- meta-llama/Llama-2-7b-hf, MuxServe TP1, 25%: Poisson 8.0252 req/s over 33.8 s ---
+[serving_cases.2e7fe395-4423-4d95-ac9c-b23989d19f54]
+description = "MuxServe, meta-llama/Llama-2-7b-hf alone on 1 GPU (TP1): Poisson arrivals at 8.0252 req/s over 33.8 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4108.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama2-7b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.2e7fe395-4423-4d95-ac9c-b23989d19f54.arrivals]
+kind = "poisson"
+duration_seconds = 33.8
+rates = { "meta-llama/Llama-2-7b-hf" = 8.0252 }
+
+[[serving_cases.2e7fe395-4423-4d95-ac9c-b23989d19f54.targets]]
+model_id = "meta-llama/Llama-2-7b-hf"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- LLM-Research/Meta-Llama-3.1-8B, MuxServe TP1, 25%: Poisson 9.317 req/s over 33.3 s ---
+[serving_cases.51e543e6-8f05-44f5-9402-6d97f51f07a1]
+description = "MuxServe, LLM-Research/Meta-Llama-3.1-8B alone on 1 GPU (TP1): Poisson arrivals at 9.317 req/s over 33.3 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4770.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama3.1-8b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.51e543e6-8f05-44f5-9402-6d97f51f07a1.arrivals]
+kind = "poisson"
+duration_seconds = 33.3
+rates = { "LLM-Research/Meta-Llama-3.1-8B" = 9.317 }
+
+[[serving_cases.51e543e6-8f05-44f5-9402-6d97f51f07a1.targets]]
+model_id = "LLM-Research/Meta-Llama-3.1-8B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3.5-9B, MuxServe TP1, 25%: Poisson 7.849 req/s over 37.16 s ---
+[serving_cases.7bf19745-eee8-4ba2-a093-4b0d24611c14]
+description = "MuxServe, Qwen/Qwen3.5-9B alone on 1 GPU (TP1): Poisson arrivals at 7.849 req/s over 37.16 s = 300 requests at 25% of the MuxServe TP4 burst throughput (4018.7 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3.5-9b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.7bf19745-eee8-4ba2-a093-4b0d24611c14.arrivals]
+kind = "poisson"
+duration_seconds = 37.16
+rates = { "Qwen/Qwen3.5-9B" = 7.849 }
+
+[[serving_cases.7bf19745-eee8-4ba2-a093-4b0d24611c14.targets]]
+model_id = "Qwen/Qwen3.5-9B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-12B-it, MuxServe TP1, 25%: Poisson 2.8396 req/s over 102.4 s ---
+[serving_cases.b10a8bdd-c3ac-438a-97a3-ec204fb86148]
+description = "MuxServe, google/gemma-4-12B-it alone on 1 GPU (TP1): Poisson arrivals at 2.8396 req/s over 102.4 s = 300 requests at 25% of the MuxServe TP4 burst throughput (1453.9 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-12b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.b10a8bdd-c3ac-438a-97a3-ec204fb86148.arrivals]
+kind = "poisson"
+duration_seconds = 102.4
+rates = { "google/gemma-4-12B-it" = 2.8396 }
+
+[[serving_cases.b10a8bdd-c3ac-438a-97a3-ec204fb86148.targets]]
+model_id = "google/gemma-4-12B-it"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- facebook/opt-13b, MuxServe TP1, 25%: Poisson 4.5803 req/s over 65.1 s ---
+[serving_cases.10bc22c6-5455-451f-a855-47f176416d9e]
+description = "MuxServe, facebook/opt-13b alone on 1 GPU (TP1): Poisson arrivals at 4.5803 req/s over 65.1 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2345.1 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "opt-13b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.10bc22c6-5455-451f-a855-47f176416d9e.arrivals]
+kind = "poisson"
+duration_seconds = 65.1
+rates = { "facebook/opt-13b" = 4.5803 }
+
+[[serving_cases.10bc22c6-5455-451f-a855-47f176416d9e.targets]]
+model_id = "facebook/opt-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- huggyllama/llama-13b, MuxServe TP1, 25%: Poisson 4.5748 req/s over 66.04 s ---
+[serving_cases.fd460da2-238d-47c7-acf4-6e885866dd47]
+description = "MuxServe, huggyllama/llama-13b alone on 1 GPU (TP1): Poisson arrivals at 4.5748 req/s over 66.04 s = 300 requests at 25% of the MuxServe TP4 burst throughput (2342.3 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "llama-13b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.fd460da2-238d-47c7-acf4-6e885866dd47.arrivals]
+kind = "poisson"
+duration_seconds = 66.04
+rates = { "huggyllama/llama-13b" = 4.5748 }
+
+[[serving_cases.fd460da2-238d-47c7-acf4-6e885866dd47.targets]]
+model_id = "huggyllama/llama-13b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- Qwen/Qwen3-14B, MuxServe TP1, 25%: Poisson 5.9051 req/s over 48.7 s ---
+[serving_cases.687fc239-55a0-4af7-a955-fd774ff7c717]
+description = "MuxServe, Qwen/Qwen3-14B alone on 1 GPU (TP1): Poisson arrivals at 5.9051 req/s over 48.7 s = 300 requests at 25% of the MuxServe TP4 burst throughput (3023.4 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "qwen3-14b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.687fc239-55a0-4af7-a955-fd774ff7c717.arrivals]
+kind = "poisson"
+duration_seconds = 48.7
+rates = { "Qwen/Qwen3-14B" = 5.9051 }
+
+[[serving_cases.687fc239-55a0-4af7-a955-fd774ff7c717.targets]]
+model_id = "Qwen/Qwen3-14B"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- openai/gpt-oss-20b, MuxServe TP1, 25%: Poisson 0.6396 req/s over 472.9 s ---
+[serving_cases.c0b26680-b3fd-40ac-8e73-bd7181d8bdd2]
+description = "MuxServe, openai/gpt-oss-20b alone on 1 GPU (TP1): Poisson arrivals at 0.6396 req/s over 472.9 s = 300 requests at 25% of the MuxServe TP4 burst throughput (327.5 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gpt-oss-20b-tp1", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.c0b26680-b3fd-40ac-8e73-bd7181d8bdd2.arrivals]
+kind = "poisson"
+duration_seconds = 472.9
+rates = { "openai/gpt-oss-20b" = 0.6396 }
+
+[[serving_cases.c0b26680-b3fd-40ac-8e73-bd7181d8bdd2.targets]]
+model_id = "openai/gpt-oss-20b"
+prompts = { kind = "random", input_tokens = 512 }
+output_tokens = 128
+sampling = { temperature = 0.0, ignore_eos = true }
+
+# --- google/gemma-4-E2B-it, MuxServe TP1, 25%: Poisson 5.4465 req/s over 52.9 s ---
+[serving_cases.beeedefa-10cf-44a1-8638-4ee77a2a58ad]
+description = "MuxServe, google/gemma-4-E2B-it alone on 1 GPU (TP1): Poisson arrivals at 5.4465 req/s over 52.9 s = 300 requests at 25% of the MuxServe burst throughput on 1 GPU (2788.6 tok/s / 128), at most 512 in flight; random 512-token prompts, 128 output tokens."
+mode = "hosted"
+script = "server.py"
+launch_settings = { deployment = "gemma4-e2b", alpha = 0.0, rate_scale = 1.0, prompt_len = 512, output_len = 128 }
+seed = 0
+max_inflight = 512
+request_timeout_seconds = 1800.0
+
+[serving_cases.beeedefa-10cf-44a1-8638-4ee77a2a58ad.arrivals]
+kind = "poisson"
+duration_seconds = 52.9
+rates = { "google/gemma-4-E2B-it" = 5.4465 }
+
+[[serving_cases.beeedefa-10cf-44a1-8638-4ee77a2a58ad.targets]]
 model_id = "google/gemma-4-E2B-it"
 prompts = { kind = "random", input_tokens = 512 }
 output_tokens = 128

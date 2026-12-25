@@ -1,0 +1,17 @@
+# facebook/opt-1.3b alone on 2 GPUs, TP2 (deployment = "opt-1.3b-tp2"): opt-1.3b.toml with TP2, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 2.6 / 2 - 0.8 x 2 - 6) / 40.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.7775
+
+[workloads]
+
+[[models]]
+name = "opt-1.3b"
+model = "/storage/crosspool-models/facebook/opt-1.3b"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "fp16"

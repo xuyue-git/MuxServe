@@ -1,0 +1,18 @@
+# facebook/opt-30b alone on 2 GPUs, TP2 (deployment = "opt-30b-tp2"): opt-30b.toml with TP2, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 60 / 2 - 0.8 x 2 - 6) / 40.
+# The pool holds 5 requests of 640 tokens at a time.
+num_gpus = 2
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.06
+
+[workloads]
+
+[[models]]
+name = "opt-30b"
+model = "/storage/crosspool-models/facebook/opt-30b"
+tensor_parallel_size = 2
+pipeline_parallel_size = 1
+placement = [[0, 1]]
+mps_percentage = [100, 90]
+model_dtype = "fp16"

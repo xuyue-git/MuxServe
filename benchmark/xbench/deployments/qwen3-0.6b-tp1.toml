@@ -1,0 +1,17 @@
+# Qwen/Qwen3-0.6B alone on 1 GPU, TP1 (deployment = "qwen3-0.6b-tp1"): qwen3-0.6b.toml with TP1, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 1.2 - 0.8 x 2 - 6) / 40.
+num_gpus = 1
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.78
+
+[workloads]
+
+[[models]]
+name = "qwen3-0.6b"
+model = "/storage/crosspool-models/Qwen/Qwen3-0.6B"
+tensor_parallel_size = 1
+pipeline_parallel_size = 1
+placement = [[0]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"

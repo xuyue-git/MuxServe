@@ -1,0 +1,19 @@
+# openai/gpt-oss-20b alone on 1 GPU, TP1 (deployment = "gpt-oss-20b-tp1"): gpt-oss-20b.toml with TP1, the KV fraction by
+# the same rule with the weights on each GPU: (40 - 14 - 0.8 x 2 - 6) / 40.
+# The weights as loaded (MXFP4), 14 GB. For plain SGLang (sglang_tokens) only: MuxServe needs them three
+# times, once in FlexStore and once repacked in each engine process, which does not fit on one GPU.
+num_gpus = 1
+max_num_seqs = 16
+overload_threshold = 3
+gpu_memory_utilization = 0.46
+
+[workloads]
+
+[[models]]
+name = "gpt-oss-20b"
+model = "/storage/crosspool-models/openai/gpt-oss-20b"
+tensor_parallel_size = 1
+pipeline_parallel_size = 1
+placement = [[0]]
+mps_percentage = [100, 90]
+model_dtype = "bf16"
