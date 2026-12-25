@@ -260,7 +260,7 @@ class MuxScheduler:
             # A model with linear-attention state (Qwen3.5) runs at most half as many requests
             # as FlexStore has state slots: a finished request returns its slot after its result.
             if getattr(family_of(hf_config), "state_shapes", None) is not None:
-                self.max_state_seqs[model_name] = STATE_SLOTS // 2
+                self.max_state_seqs[model_name] = STATE_SLOTS * job_config.tensor_parallel_size // 2
 
         logger.info(f"MuxScheduler finished serving models.")
         logger.info(f"Model Config:")

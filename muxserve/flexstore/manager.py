@@ -32,7 +32,7 @@ def replace_numbers_with_value(s: str, replacement_value: int):
 
 
 # Linear-attention state slots per model (requests between their prefill and their end).
-STATE_SLOTS = 1024
+STATE_SLOTS = 256  # per tensor-parallel GPU: a slot is split over them, so a GPU always holds as much
 
 
 def grasp_num(s: str):
@@ -284,14 +284,17 @@ class FlexStoreManager:
             if shapes is not None:
                 self.state_shapes[job_config.name] = shapes(
                     model_config.get_text_config(), job_config.tensor_parallel_size)
+        self.state_slots: Dict[str, int] = {
+            job_config.name: STATE_SLOTS * job_config.tensor_parallel_size
+            for job_config in self.config.job_configs}
         self.state_bytes = sum(
-            STATE_SLOTS * math.prod(shape) * get_dtype_size(dtype)
-            for shapes in self.state_shapes.values() for shape, dtype in shapes)
+            self.state_slots[name] * math.prod(shape) * get_dtype_size(dtype)
+            for name, shapes in self.state_shapes.items() for shape, dtype in shapes)
         self.state_pools = self.allocate_state_pools()
         self.state_slot_of: Dict[str, Dict[int, int]] = {
             name: {} for name in self.state_shapes}
         self.free_state_slots: Dict[str, List[int]] = {
-            name: list(range(STATE_SLOTS)) for name in self.state_shapes}
+            name: list(range(self.state_slots[name])) for name in self.state_shapes}
 
         # The physical cache blocks for all the models
         self.gpu_cache: Dict[int, KVCache] = self.allocate_gpu_cache()
@@ -435,10 +438,10 @@ class FlexStoreManager:
                 if dev_id < self.rank_start or dev_id >= self.rank_end:
                     continue
                 pools[name][dev_id] = [
-                    torch.zeros((shape[0], STATE_SLOTS, *shape[1:]), dtype=dtype,
+                    torch.zeros((shape[0], self.state_slots[name], *shape[1:]), dtype=dtype,
                                 device=f"cuda:{dev_id - self.rank_start}")
                     for shape, dtype in shapes]
-            logger.info(f"Allocate {STATE_SLOTS} linear-attention state slots for {name}: "
+            logger.info(f"Allocate {self.state_slots[name]} linear-attention state slots for {name}: "
                         f"{[tuple(t.shape) for t in next(iter(pools[name].values()))]}")
         return pools
 
@@ -749,7 +752,7 @@ class FlexStoreManager:
                 for req_id in request_ids:
                     if req_id not in slot_of:
                         if not self.free_state_slots[model_name]:
-                            raise RuntimeError(f"{model_name}: all {STATE_SLOTS} linear-attention "
+                            raise RuntimeError(f"{model_name}: all {self.state_slots[model_name]} linear-attention "
                                                "state slots are in use")
                         slot_of[req_id] = self.free_state_slots[model_name].pop()
                 ret = [slot_of[req_id] for req_id in request_ids]
